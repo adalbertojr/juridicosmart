@@ -203,7 +203,7 @@ async function verProcesso(id,aviso){
     <div><label>Cliente é</label><select id="e-polo"><option value="">—</option><option value="reu"${p.polo==='reu'?' selected':''}>Réu / reclamada</option><option value="autor"${p.polo==='autor'?' selected':''}>Autor / reclamante</option></select></div>
     <div><label>Área</label><select id="e-area"><option value="trabalhista"${p.area==='trabalhista'?' selected':''}>Trabalhista</option><option value="civel"${p.area==='civel'?' selected':''}>Cível</option></select></div>
     <div><label>Parte contrária</label><input id="e-contra" value="${esc(p.parte_contraria||'')}"></div>
-    <div><label>Valor da causa (R$)</label><input id="e-valor" value="${p.valor_causa!=null?String(p.valor_causa).replace('.',','):''}"></div>
+    <div><label>Valor da causa (R$)${p.valor_causa_fonte?` <span class="mut">· ${esc(p.valor_causa_fonte)}</span>`:''}</label><input id="e-valor" value="${p.valor_causa!=null?String(p.valor_causa).replace('.',','):''}"></div>
     <div><label>Situação</label><select id="e-sit">${['ativo','arquivado','encerrado'].map(s=>`<option${p.situacao===s?' selected':''}>${s}</option>`).join('')}</select></div>
    </div>
    <label>Observações</label><textarea id="e-obs" rows="2">${esc(p.observacoes||'')}</textarea>

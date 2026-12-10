@@ -220,6 +220,8 @@ def _gravar_djen(pid, f):
     for c in ("orgao", "classe", "tribunal"):  # DJEN só completa o que o DataJud não trouxe
         if not p.get(c) and f.get(c):
             sets[c] = f[c]
+    if f.get("valor_causa") and (p.get("valor_causa") is None or (p.get("valor_causa_fonte") or "").startswith("DJEN")):
+        sets["valor_causa"], sets["valor_causa_fonte"] = f["valor_causa"], f["valor_causa_fonte"]
     if f.get("nosso_polo") and not p.get("polo"):
         sets["polo"] = "autor" if f["nosso_polo"] == "ativo" else "reu"
     polo = sets.get("polo") or p.get("polo")
@@ -264,6 +266,9 @@ def editar_processo(pid):
         if c in d:
             sets.append(f"{c} = ?")
             args.append(_num(d[c]) if c == "valor_causa" else (d[c] or None))
+    if "valor_causa" in d:
+        sets.append("valor_causa_fonte = ?")
+        args.append("manual" if d["valor_causa"] not in (None, "") else None)
     if "cliente" in d:
         sets.append("cliente_id = ?")
         args.append(_cliente_id(d["cliente"]))
@@ -290,6 +295,44 @@ def apagar_processo(pid):
               ("DELETE FROM prazos WHERE processo_id = ?", [pid]),
               ("DELETE FROM processos WHERE id = ?", [pid])])
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- robô local (dados que só existem logado)
+@app.route("/api/robo/pendentes")
+@login_requerido(permite_robo=True)
+def robo_pendentes():
+    """Processos cuja ficha ainda não tem valor da causa vindo do próprio sistema do tribunal."""
+    rows = db.q("""SELECT p.id, p.numero, p.tribunal, p.sistema, p.grau FROM processos p
+                   WHERE p.situacao = 'ativo' AND (p.valor_causa IS NULL OR p.valor_causa_fonte LIKE 'DJEN%')
+                   ORDER BY p.id""")
+    return jsonify(rows)
+
+
+@app.route("/api/robo/complemento", methods=["POST"])
+@login_requerido(permite_robo=True)
+def robo_complemento():
+    """O robô, logado no eproc/PJe, envia o que leu na capa do processo.
+    JSON: {numero, valor_causa, sistema, polo_ativo, polo_passivo, advogados, fonte}"""
+    d = request.json or {}
+    try:
+        n = datajud.limpar_numero(d.get("numero"))
+    except ValueError as e:
+        return erro(str(e))
+    p = db.one("SELECT id, valor_causa_fonte FROM processos WHERE numero = ?", n)
+    if not p:
+        return erro("Processo não cadastrado.", 404)
+    sets = {}
+    if d.get("valor_causa") not in (None, "") and p.get("valor_causa_fonte") != "manual":
+        sets["valor_causa"] = _num(d["valor_causa"])
+        sets["valor_causa_fonte"] = d.get("fonte") or "robô"
+    for c in ("polo_ativo", "polo_passivo", "advogados", "sistema"):
+        if d.get(c):
+            sets[c] = d[c]
+    if sets:
+        cols = list(sets)
+        db.q(f"UPDATE processos SET {', '.join(c + ' = ?' for c in cols)}, atualizado_em = ? WHERE id = ?",
+             *[sets[c] for c in cols], agora(), p["id"])
+    return jsonify({"ok": True, "atualizados": list(sets)})
 
 
 # ---------------------------------------------------------------- prazos

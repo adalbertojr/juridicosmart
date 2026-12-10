@@ -55,6 +55,18 @@ def _chave_adv(nome):
     return f"{m.group(1)}{m.group(2)}" if m else nome.upper()
 
 
+RX_VALOR = re.compile(r"valor\s+(?:da\s+causa|atribu[ií]do\s+[àa]\s+causa)\s*[:\-]?\s*(?:de\s+)?R\$\s*([\d.]+,\d{2})", re.I)
+
+
+def valor_causa(textos):
+    """Primeiro 'valor da causa: R$ ...' encontrado nas publicações (mais antigas primeiro)."""
+    for data, t in textos:
+        m = RX_VALOR.search(t or "")
+        if m:
+            return float(m.group(1).replace(".", "").replace(",", ".")), data
+    return None, None
+
+
 def buscar(numero, max_paginas=10):
     itens = []
     for pag in range(1, max_paginas + 1):
@@ -134,6 +146,7 @@ def montar(itens):
         "destinatarios": ", ".join(d.get("nome", "") for d in (i.get("destinatarios") or [])),
     } for i in itens]
 
+    valor, valor_data = valor_causa(sorted(((p["data"], p["texto"]) for p in publicacoes), key=lambda x: x[0] or ""))
     fmt = lambda d: "; ".join(f"{n} ({p})" if p else n for n, p in d.items()) or None
     return {
         "orgao": rec.get("nomeOrgao"),
@@ -143,6 +156,8 @@ def montar(itens):
         "polo_passivo": fmt(passivo),
         "outros_participantes": fmt(outros),
         "advogados": "; ".join(advs.values()) or None,
+        "valor_causa": valor,
+        "valor_causa_fonte": f"DJEN, publicação de {valor_data}" if valor else None,
         "nosso_polo": nosso_polo,
         "nosso_cliente": nosso_cliente,
         "publicacoes": publicacoes,
