@@ -55,7 +55,7 @@ def _chave_adv(nome):
     return f"{m.group(1)}{m.group(2)}" if m else nome.upper()
 
 
-RX_VALOR = re.compile(r"valor\s+(?:da\s+causa|atribu[ií]do\s+[àa]\s+causa)[^R$\n]{0,40}?R\$\s*([\d.]+,\d{2})", re.I)
+RX_VALOR = re.compile(r"valor\s+(?:da\s+causa|atribu[ií]do\s+[àa]\s+causa)[^\n$]{0,40}?R\$\s*([\d.]+,\d{2})", re.I)
 
 
 def valor_causa(textos):
