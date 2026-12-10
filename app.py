@@ -201,7 +201,9 @@ def _atualizar_datajud(pid, n):
         db.q("UPDATE processos SET datajud_atualizado_em = ? WHERE id = ?", agora(), pid)
     except Exception as e:
         avisos.append(f"Falha ao consultar o DataJud ({e}).")
-    # 2) DJEN
+    # 2) DJEN — por padrão vem do navegador (/djen); o servidor só tenta se configurado
+    if os.environ.get("DJEN_NO_SERVIDOR") != "1":
+        return " ".join(avisos) or None
     try:
         f = djen.consultar(n)
         if f:
@@ -276,6 +278,32 @@ def editar_processo(pid):
         return erro("Nada para alterar.")
     db.q(f"UPDATE processos SET {', '.join(sets)}, atualizado_em = ? WHERE id = ?", *args, agora(), pid)
     return jsonify({"ok": True})
+
+
+@app.route("/api/processos/<int:pid>/djen", methods=["POST"])
+@login_requerido(permite_robo=True)
+def receber_djen(pid):
+    """O DJEN recusa o servidor (fora do Brasil); o navegador ou o robô consultam e mandam os itens brutos."""
+    itens = (request.json or {}).get("itens") or []
+    if not db.one("SELECT id FROM processos WHERE id = ?", pid):
+        return erro("Processo não encontrado.", 404)
+    f = djen.montar(itens)
+    if not f:
+        db.q("UPDATE processos SET djen_atualizado_em = ? WHERE id = ?", agora(), pid)
+        return jsonify({"ok": True, "aviso": "Nenhuma publicação no DJEN para esse número."})
+    _gravar_djen(pid, f)
+    return jsonify({"ok": True, "publicacoes": len(f["publicacoes"])})
+
+
+@app.route("/api/diag/datajud")
+@login_requerido()
+def diag_datajud():
+    n = request.args.get("numero", "52811486220248210001")
+    r = datajud.requests.post(f"{datajud.BASE}/api_publica_tjrs/_search",
+                              headers={"Authorization": f"APIKey {datajud.DATAJUD_KEY}",
+                                       "Content-Type": "application/json"},
+                              json={"query": {"match": {"numeroProcesso": n}}}, timeout=30)
+    return jsonify({"status": r.status_code, "corpo": r.text[:400], "chave_inicio": datajud.DATAJUD_KEY[:6]})
 
 
 @app.route("/api/processos/<int:pid>/atualizar", methods=["POST"])

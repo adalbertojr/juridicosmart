@@ -153,6 +153,22 @@ function aba(a){
   ['prazos','processos','intimacoes'].forEach(s=>$('s-'+s).style.display=s===a?'':'none');
 }
 
+/* ---------- DJEN pelo navegador (o Diário recusa servidores fora do Brasil) ---------- */
+async function djenNavegador(pid,numero){
+  const itens=[];
+  for(let pag=1;pag<=10;pag++){
+    const r=await fetch(`https://comunicaapi.pje.jus.br/api/v1/comunicacao?numeroProcesso=${numero}&itensPorPagina=100&pagina=${pag}`);
+    if(!r.ok)throw new Error('DJEN respondeu '+r.status);
+    const j=await r.json();const lote=j.items||[];itens.push(...lote);
+    if(lote.length<100||itens.length>=(j.count||0))break;
+  }
+  return api(`/api/processos/${pid}/djen`,{method:'POST',body:{itens}});
+}
+async function completarDjen(pid,numero){
+  try{const r=await djenNavegador(pid,numero);return r.aviso||null}
+  catch(e){if(e.message==='login')throw e;return 'Não consegui consultar o Diário agora ('+e.message+').'}
+}
+
 /* ---------- processos ---------- */
 async function carregarProcessos(){
   processos=await api('/api/processos');$('b-proc').textContent=processos.length;
@@ -177,8 +193,11 @@ async function salvarProcesso(){
   const b=$('p-salvar');b.disabled=true;b.textContent='Buscando no DataJud…';
   try{
     const r=await api('/api/processos',{method:'POST',body:{numero:$('p-num').value,cliente:$('p-cli').value,polo:$('p-polo').value,parte_contraria:$('p-contra').value,valor_causa:$('p-valor').value}});
+    b.textContent='Buscando no Diário…';
+    const n=$('p-num').value.replace(/\D/g,'');const a2=await completarDjen(r.id,n);
+    const aviso=[r.aviso,a2].filter(Boolean).join(' ');
     fechar('m-proc');['p-num','p-cli','p-contra','p-valor'].forEach(i=>$(i).value='');
-    await carregarProcessos();toast(r.aviso||'Processo cadastrado com a ficha do DataJud.');verProcesso(r.id,r.aviso);
+    await carregarProcessos();toast(aviso||'Processo cadastrado com a ficha completa.');verProcesso(r.id,aviso);
   }catch(e){if(e.message!=='login')toast(e.message)}
   b.disabled=false;b.textContent='Cadastrar e buscar ficha';
 }
@@ -222,7 +241,7 @@ async function salvarFicha(id){
     valor_causa:v?Number(v.replace(/\./g,'').replace(',','.')):null,situacao:$('e-sit').value,observacoes:$('e-obs').value}});
     toast('Ficha salva.');await carregarProcessos();}catch(e){if(e.message!=='login')toast(e.message)}
 }
-async function atualizarDJ(id){toast('Consultando o DataJud…');try{const r=await api(`/api/processos/${id}/atualizar`,{method:'POST'});await carregarProcessos();verProcesso(id,r.aviso);toast(r.aviso||'Ficha atualizada.')}catch(e){if(e.message!=='login')toast(e.message)}}
+async function atualizarDJ(id){toast('Atualizando a ficha…');try{const r=await api(`/api/processos/${id}/atualizar`,{method:'POST'});const p=processos.find(x=>x.id===id);const a2=p?await completarDjen(id,p.numero):null;const aviso=[r.aviso,a2].filter(Boolean).join(' ');await carregarProcessos();verProcesso(id,aviso);toast(aviso||'Ficha atualizada.')}catch(e){if(e.message!=='login')toast(e.message)}}
 async function apagarProcesso(id){if(!confirm('Excluir o processo, os prazos e as movimentações dele do JurídicoSmart?'))return;await api('/api/processos/'+id,{method:'DELETE'});fechar('m-ficha');carregarProcessos();carregarPrazos()}
 
 /* ---------- prazos ---------- */
