@@ -331,7 +331,8 @@ def apagar_processo(pid):
 def robo_pendentes():
     """Processos cuja ficha ainda não tem valor da causa vindo do próprio sistema do tribunal."""
     rows = db.q("""SELECT p.id, p.numero, p.tribunal, p.sistema, p.grau FROM processos p
-                   WHERE p.situacao = 'ativo' AND (p.valor_causa IS NULL OR p.valor_causa_fonte LIKE 'DJEN%')
+                   WHERE p.situacao = 'ativo' AND (p.valor_causa IS NULL OR p.valor_causa_fonte LIKE 'DJEN%'
+                          OR p.ultima_movimentacao_data IS NULL OR p.ultima_movimentacao_data < date('now', '-1 day'))
                    ORDER BY p.id""")
     return jsonify(rows)
 
@@ -353,14 +354,22 @@ def robo_complemento():
     if d.get("valor_causa") not in (None, "") and p.get("valor_causa_fonte") != "manual":
         sets["valor_causa"] = _num(d["valor_causa"])
         sets["valor_causa_fonte"] = d.get("fonte") or "robô"
-    for c in ("polo_ativo", "polo_passivo", "advogados", "sistema"):
+    for c in ("polo_ativo", "polo_passivo", "advogados", "sistema", "grau", "classe", "assuntos", "orgao",
+              "data_ajuizamento", "ultima_movimentacao", "ultima_movimentacao_data"):
         if d.get(c):
             sets[c] = d[c]
+    stmts = []
     if sets:
         cols = list(sets)
-        db.q(f"UPDATE processos SET {', '.join(c + ' = ?' for c in cols)}, atualizado_em = ? WHERE id = ?",
-             *[sets[c] for c in cols], agora(), p["id"])
-    return jsonify({"ok": True, "atualizados": list(sets)})
+        stmts.append((f"UPDATE processos SET {', '.join(c + ' = ?' for c in cols)}, atualizado_em = ? WHERE id = ?",
+                      [sets[c] for c in cols] + [agora(), p["id"]]))
+    for m in (d.get("movimentos") or [])[:500]:
+        stmts.append(("INSERT OR IGNORE INTO movimentos (processo_id, grau, data_hora, codigo, nome, complemento) "
+                      "VALUES (?, ?, ?, ?, ?, ?)",
+                      [p["id"], m.get("grau"), m.get("data_hora"), m.get("codigo"), m.get("nome"), m.get("complemento")]))
+    for i in range(0, len(stmts), 100):
+        db.batch(stmts[i:i + 100])
+    return jsonify({"ok": True, "atualizados": list(sets), "movimentos": len(d.get("movimentos") or [])})
 
 
 # ---------------------------------------------------------------- prazos

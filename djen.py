@@ -108,7 +108,9 @@ def montar(itens):
         for a in it.get("destinatarioadvogados") or []:
             adv = a.get("advogado") or {}
             if adv.get("nome"):
-                nome = f"{adv['nome']} (OAB {adv.get('uf_oab', '')}{str(adv.get('numero_oab', '')).zfill(6)})"
+                num = re.sub(r"\D", "", str(adv.get("numero_oab", "")))
+                uf = re.sub(r"[^A-Z]", "", str(adv.get("uf_oab", "")).upper())[:2]
+                nome = f"{adv['nome']} (OAB {uf}{num.zfill(6)})"
                 advs.setdefault(_chave_adv(nome), nome)
 
     # quem o escritório representa: o advogado vem logo abaixo da parte no cabeçalho

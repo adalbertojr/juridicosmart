@@ -1,5 +1,6 @@
 """Completa a ficha dos processos no JurídicoSmart com o que só aparece logado:
-valor da causa e partes (eproc TJRS 1º/2º grau e PJe TRT4).
+valor da causa, partes, capa (classe, órgão, assuntos, autuação) e andamento
+(eproc TJRS 1º/2º grau e PJe TRT4).
 
 O site informa quais processos ainda estão sem valor da causa (/api/robo/pendentes);
 o robô abre cada um no sistema certo e devolve os dados (/api/robo/complemento).
@@ -63,7 +64,32 @@ def ficha_eproc(page, numero):
         }));
         return cab.map((c, i) => ({papel: c, nomes: [...new Set(cols[i])]}));
     }""")
-    dados = {"fonte": "eproc TJRS (capa)"}
+    dados = {"fonte": "eproc TJRS (capa)", "sistema": "eproc"}
+    capa = page.evaluate("""() => {
+        const t = id => (document.getElementById(id) || {innerText: ''}).innerText.trim();
+        const assuntos = [...document.querySelectorAll('#fldAssuntos tr')].map(tr => {
+            const c = [...tr.querySelectorAll('td')].map(td => td.innerText.trim()); return c[1] || c[0] || '';
+        }).filter(Boolean);
+        const eventos = [...document.querySelectorAll('#tblEventos tr')].map(tr => {
+            const c = [...tr.querySelectorAll('td')].map(td => td.innerText.trim().replace(/\\s+/g, ' '));
+            return c.length >= 3 ? {num: c[0], data: c[1], desc: c[2]} : null;
+        }).filter(e => e && /^\\d+$/.test(e.num));
+        return {classe: t('txtClasse'), autuacao: t('txtAutuacao'), situacao: t('txtSituacao'),
+                orgao: t('txtOrgaoJulgador'), juiz: t('txtMagistrado'), assuntos, eventos};
+    }""")
+    def iso(br):
+        m = re.match(r"(\d{2})/(\d{2})/(\d{4})(?:\s+(\d{2}:\d{2}:\d{2}))?", br or "")
+        return f"{m.group(3)}-{m.group(2)}-{m.group(1)}" + (f"T{m.group(4)}" if m.group(4) else "") if m else None
+    grau = "2º grau" if numero.endswith("7000") else "1º grau"
+    dados.update({"classe": capa["classe"].title() or None, "orgao": capa["orgao"] or None, "grau": grau,
+                  "assuntos": ", ".join(capa["assuntos"]) or None,
+                  "data_ajuizamento": (iso(capa["autuacao"]) or "")[:10] or None})
+    movs = [{"grau": grau, "data_hora": iso(e["data"]), "codigo": int(e["num"]), "nome": e["desc"][:500]}
+            for e in capa["eventos"] if iso(e["data"])]
+    if movs:
+        movs.sort(key=lambda m: m["data_hora"], reverse=True)
+        dados["movimentos"] = movs
+        dados["ultima_movimentacao"], dados["ultima_movimentacao_data"] = movs[0]["nome"], movs[0]["data_hora"]
     for i, col in enumerate(partes[:2]):
         if col["nomes"]:
             papel = col["papel"].title()
@@ -118,7 +144,24 @@ def ficha_pje(page, numero):
         raise RuntimeError("processo não encontrado no acervo do advogado")
     pid = achados[0]["idProcesso"]
     p = _get(page, f"{base}/pje-comum-api/api/processos/id/{pid}")
-    dados = {"fonte": "PJe TRT4 (dados do processo)", "valor_causa": p.get("valorDaCausa")}
+    dados = {"fonte": "PJe TRT4 (dados do processo)", "valor_causa": p.get("valorDaCausa"), "sistema": "PJe",
+             "grau": f"{p.get('instancia', 1)}º grau",
+             "classe": (p.get("classeJudicial") or {}).get("descricao"),
+             "data_ajuizamento": (p.get("autuadoEm") or p.get("distribuidoEm") or "")[:10] or None,
+             "orgao": (p.get("orgaoJulgador") or {}).get("descricao")}
+    try:  # andamento (nome do endpoint varia entre versões do PJe; se falhar, segue sem)
+        movs = _get(page, f"{base}/pje-comum-api/api/processos/id/{pid}/movimentos?pagina=1&tamanhoPagina=200")
+        lista = movs.get("resultado", movs) if isinstance(movs, dict) else movs
+        mv = [{"grau": dados["grau"], "data_hora": (m.get("dataAtualizacao") or m.get("data") or "")[:19],
+               "codigo": m.get("id"), "nome": (m.get("titulo") or m.get("descricao") or m.get("movimento") or "")[:500]}
+              for m in (lista or []) if isinstance(m, dict)]
+        mv = [m for m in mv if m["data_hora"] and m["nome"]]
+        if mv:
+            mv.sort(key=lambda m: m["data_hora"], reverse=True)
+            dados["movimentos"] = mv
+            dados["ultima_movimentacao"], dados["ultima_movimentacao_data"] = mv[0]["nome"], mv[0]["data_hora"]
+    except Exception as e:
+        print(f"   andamento não lido: {str(e)[:100]}")
     try:
         partes = _get(page, f"{base}/pje-comum-api/api/processos/id/{pid}/partes")
         for polo, chave in (("ATIVO", "polo_ativo"), ("PASSIVO", "polo_passivo")):
@@ -137,7 +180,7 @@ def main():
         return cadastrar()
     auth = credenciais()
     pend = requests.get(f"{SERVIDOR}/api/robo/pendentes", auth=auth, timeout=120).json()
-    print(f"{len(pend)} processo(s) sem valor da causa confirmado.")
+    print(f"{len(pend)} processo(s) para completar/atualizar.")
     eproc1 = [p["numero"] for p in pend if p["numero"][13:16] == "821" and not p["numero"].endswith("7000")]
     eproc2 = [p["numero"] for p in pend if p["numero"][13:16] == "821" and p["numero"].endswith("7000")]
     pje = [p["numero"] for p in pend if p["numero"][13:16] == "504"]

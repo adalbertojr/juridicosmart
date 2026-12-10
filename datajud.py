@@ -62,12 +62,35 @@ def info_numero(n):
     raise ValueError("Ramo da Justiça não suportado no piloto (só estadual, federal e trabalho).")
 
 
+WIKI = "https://datajud-wiki.cnj.jus.br/api-publica/acesso/"
+
+
+def renovar_chave():
+    """O CNJ troca a chave sem aviso: relê a página oficial e usa a chave publicada lá."""
+    global DATAJUD_KEY
+    try:
+        t = requests.get(WIKI, timeout=20).text
+        m = re.search(r"APIKey\s+([A-Za-z0-9+/=]{30,})", t)
+        if m and m.group(1) != DATAJUD_KEY:
+            DATAJUD_KEY = m.group(1)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _post(indice, n):
+    return requests.post(f"{BASE}/api_publica_{indice}/_search",
+                         headers={"Authorization": f"APIKey {DATAJUD_KEY}", "Content-Type": "application/json"},
+                         json={"query": {"match": {"numeroProcesso": n}}, "size": 20}, timeout=30)
+
+
 def _buscar(indice, n):
-    r = requests.post(f"{BASE}/api_publica_{indice}/_search",
-                      headers={"Authorization": f"APIKey {DATAJUD_KEY}",
-                               "Content-Type": "application/json"},
-                      json={"query": {"match": {"numeroProcesso": n}}, "size": 20},
-                      timeout=30)
+    r = _post(indice, n)
+    if r.status_code == 401 and renovar_chave():
+        r = _post(indice, n)
+    if r.status_code == 401:
+        raise RuntimeError("chave pública do DataJud invalidada pelo CNJ (aguardando nova chave na wiki)")
     r.raise_for_status()
     return [h["_source"] for h in r.json().get("hits", {}).get("hits", [])]
 
