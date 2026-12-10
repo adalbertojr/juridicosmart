@@ -27,7 +27,9 @@ def credenciais():
     u = keyring.get_password(config.SERVICO_KEYRING, "juridicosmart:usuario")
     s = keyring.get_password(config.SERVICO_KEYRING, "juridicosmart:senha")
     if not (u and s):
-        sys.exit("Rode antes:  py capturar_fichas.py --cadastrar")
+        print("Primeira vez: informe o login do JurídicoSmart (fica guardado no Windows).")
+        cadastrar()
+        return credenciais()
     return u, s
 
 
