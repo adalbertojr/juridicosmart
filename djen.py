@@ -55,16 +55,17 @@ def _chave_adv(nome):
     return f"{m.group(1)}{m.group(2)}" if m else nome.upper()
 
 
-RX_VALOR = re.compile(r"valor\s+(?:da\s+causa|atribu[ií]do\s+[àa]\s+causa)\s*[:\-]?\s*(?:de\s+)?R\$\s*([\d.]+,\d{2})", re.I)
+RX_VALOR = re.compile(r"valor\s+(?:da\s+causa|atribu[ií]do\s+[àa]\s+causa)[^R$\n]{0,40}?R\$\s*([\d.]+,\d{2})", re.I)
 
 
 def valor_causa(textos):
-    """Primeiro 'valor da causa: R$ ...' encontrado nas publicações (mais antigas primeiro)."""
-    for data, t in textos:
-        m = RX_VALOR.search(t or "")
-        if m:
-            return float(m.group(1).replace(".", "").replace(",", ".")), data
-    return None, None
+    """Última menção ao valor da causa nas publicações (vale a retificação mais recente)."""
+    achado = (None, None)
+    for data, t in textos:  # textos em ordem cronológica
+        ms = RX_VALOR.findall(t or "")
+        if ms:
+            achado = (float(ms[-1].replace(".", "").replace(",", ".")), data)
+    return achado
 
 
 def buscar(numero, max_paginas=10):
