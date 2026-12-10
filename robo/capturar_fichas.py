@@ -39,7 +39,8 @@ def cadastrar():
     keyring.set_password(config.SERVICO_KEYRING, "juridicosmart:usuario", u)
     keyring.set_password(config.SERVICO_KEYRING, "juridicosmart:senha", s)
     r = requests.get(f"{SERVIDOR}/api/robo/pendentes", auth=(u, s), timeout=90)
-    print("OK, acesso confirmado." if r.ok else f"Atenção: o site respondeu {r.status_code}.")
+    print("OK, acesso confirmado." if r.ok else
+          ("Usuário ou senha não conferem com o site." if r.status_code == 401 else f"O site respondeu {r.status_code}."))
 
 
 def valor_br(txt):
@@ -181,7 +182,16 @@ def main():
     if "--cadastrar" in sys.argv:
         return cadastrar()
     auth = credenciais()
-    pend = requests.get(f"{SERVIDOR}/api/robo/pendentes", auth=auth, timeout=120).json()
+    for tentativa in range(3):
+        r = requests.get(f"{SERVIDOR}/api/robo/pendentes", auth=auth, timeout=120)
+        if r.status_code != 401:
+            break
+        print("O JurídicoSmart recusou o usuário/senha guardados. Digite de novo (o mesmo login do site):")
+        cadastrar()
+        auth = credenciais()
+    if not r.ok:
+        sys.exit(f"O site respondeu {r.status_code}: {r.text[:200]}")
+    pend = r.json()
     print(f"{len(pend)} processo(s) para completar/atualizar.")
     eproc1 = [p["numero"] for p in pend if p["numero"][13:16] == "821" and not p["numero"].endswith("7000")]
     eproc2 = [p["numero"] for p in pend if p["numero"][13:16] == "821" and p["numero"].endswith("7000")]
