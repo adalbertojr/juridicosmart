@@ -15,7 +15,3 @@ services:
         sync: false
       - key: APP_SENHA
         sync: false
-      - key: SECRET_KEY
-        generateValue: true
-      - key: ROBO_TOKEN
-        generateValue: true

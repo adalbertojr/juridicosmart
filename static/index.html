@@ -82,11 +82,11 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 
 <!-- cadastrar processo -->
 <div class="fundo" id="m-proc"><div class="caixa">
-  <h3>Cadastrar processo</h3><div class="mut">A ficha (classe, órgão, assuntos, movimentações) é puxada do DataJud/CNJ.</div>
+  <h3>Cadastrar processo</h3><div class="mut">Basta o número. A ficha vem do DataJud (andamento) e do Diário Nacional (partes, advogados e publicações); cliente, polo e parte contrária são preenchidos sozinhos quando possível.</div>
   <label>Número CNJ</label><input id="p-num" class="mono" placeholder="0000000-00.0000.0.00.0000">
   <div class="grid">
-    <div><label>Cliente</label><input id="p-cli" list="dl-cli"></div>
-    <div><label>Cliente é</label><select id="p-polo"><option value="reu">Réu / reclamada</option><option value="autor">Autor / reclamante</option></select></div>
+    <div><label>Cliente (opcional)</label><input id="p-cli" list="dl-cli"></div>
+    <div><label>Cliente é</label><select id="p-polo"><option value="">Detectar pelo Diário</option><option value="reu">Réu / reclamada</option><option value="autor">Autor / reclamante</option></select></div>
     <div><label>Parte contrária</label><input id="p-contra"></div>
     <div><label>Valor da causa (R$)</label><input id="p-valor" placeholder="0,00"></div>
   </div>
@@ -121,6 +121,7 @@ let processos=[],prazos=[],intimacoes=[],fichaAtual=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const br=d=>d?String(d).slice(0,10).split('-').reverse().join('/'):'—';
+const quando=d=>d?br(d)+' '+String(d).slice(11,16):'—';
 const brl=v=>v==null?'—':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const fmtNum=n=>{n=String(n||'').replace(/\D/g,'');return n.length===20?`${n.slice(0,7)}-${n.slice(7,9)}.${n.slice(9,13)}.${n[13]}.${n.slice(14,16)}.${n.slice(16)}`:n};
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',4000)}
@@ -185,17 +186,21 @@ async function verProcesso(id,aviso){
   fichaAtual=id;const p=await api('/api/processos/'+id);
   const c=$('ficha-corpo');
   c.innerHTML=`<div class="bar"><h2 class="mono">${esc(p.numero_formatado)}</h2>${areaTag(p.area)}
-    <button class="btn sec peq" onclick="atualizarDJ(${p.id})">Atualizar pelo DataJud</button><button class="btn sec peq" onclick="fechar('m-ficha')">Fechar</button></div>
+    <button class="btn sec peq" onclick="atualizarDJ(${p.id})">Atualizar ficha</button><button class="btn sec peq" onclick="fechar('m-ficha')">Fechar</button></div>
    ${aviso?`<div class="aviso">${esc(aviso)}</div>`:''}
    <div class="ficha">
     <div><b>Tribunal / grau</b>${esc(p.tribunal||'—')} · ${esc(p.grau||'—')}</div><div><b>Sistema</b>${esc(p.sistema||'—')}</div><div><b>Ajuizamento</b>${br(p.data_ajuizamento)}</div>
     <div><b>Classe</b>${esc(p.classe||'—')}</div><div style="grid-column:span 2"><b>Órgão</b>${esc(p.orgao||'—')}</div>
     <div style="grid-column:span 3"><b>Assuntos</b>${esc(p.assuntos||'—')}</div>
-    <div><b>Atualizado no DataJud</b>${p.datajud_atualizado_em?br(p.datajud_atualizado_em)+' '+p.datajud_atualizado_em.slice(11,16):'—'}</div>
+    <div style="grid-column:span 3"><b>Polo ativo</b>${esc(p.polo_ativo||'—')}</div>
+    <div style="grid-column:span 3"><b>Polo passivo</b>${esc(p.polo_passivo||'—')}</div>
+    ${p.outros_participantes?`<div style="grid-column:span 3"><b>Outros participantes</b>${esc(p.outros_participantes)}</div>`:''}
+    <div style="grid-column:span 3"><b>Advogados</b>${esc(p.advogados||'—')}</div>
+    <div><b>Atualizado no DataJud</b>${quando(p.datajud_atualizado_em)}</div><div><b>Atualizado no DJEN</b>${quando(p.djen_atualizado_em)}</div>
    </div>
    <div class="grid3">
     <div><label>Cliente</label><input id="e-cli" list="dl-cli" value="${esc(p.cliente||'')}"></div>
-    <div><label>Cliente é</label><select id="e-polo"><option value="reu"${p.polo==='reu'?' selected':''}>Réu / reclamada</option><option value="autor"${p.polo==='autor'?' selected':''}>Autor / reclamante</option></select></div>
+    <div><label>Cliente é</label><select id="e-polo"><option value="">—</option><option value="reu"${p.polo==='reu'?' selected':''}>Réu / reclamada</option><option value="autor"${p.polo==='autor'?' selected':''}>Autor / reclamante</option></select></div>
     <div><label>Área</label><select id="e-area"><option value="trabalhista"${p.area==='trabalhista'?' selected':''}>Trabalhista</option><option value="civel"${p.area==='civel'?' selected':''}>Cível</option></select></div>
     <div><label>Parte contrária</label><input id="e-contra" value="${esc(p.parte_contraria||'')}"></div>
     <div><label>Valor da causa (R$)</label><input id="e-valor" value="${p.valor_causa!=null?String(p.valor_causa).replace('.',','):''}"></div>
@@ -205,6 +210,8 @@ async function verProcesso(id,aviso){
    <div class="acoes"><button class="btn perigo peq" onclick="apagarProcesso(${p.id})">Excluir processo</button><span style="flex:1"></span><button class="btn" onclick="salvarFicha(${p.id})">Salvar alterações</button></div>
    <div class="bar" style="margin-top:18px"><h2>Prazos</h2><button class="btn peq" onclick="novoPrazo(${p.id})">+ Novo prazo</button></div>
    ${p.prazos.length?tabPrazos(p.prazos,false):'<div class="mut">Nenhum prazo.</div>'}
+   <div class="bar" style="margin-top:18px"><h2>Publicações no Diário (${p.publicacoes.length})</h2></div>
+   ${p.publicacoes.length?p.publicacoes.map(u=>`<details class="int" style="padding:8px 12px"><summary><b>${br(u.data)}</b> · ${esc(u.tipo||'')} <span class="mut">${esc(u.orgao||'')}</span></summary><pre>${esc(u.texto)}</pre>${u.link?`<a href="${esc(u.link)}" target="_blank" rel="noopener">Abrir documento no tribunal</a>`:''}</details>`).join(''):'<div class="mut">Sem publicações no DJEN.</div>'}
    <div class="bar" style="margin-top:18px"><h2>Movimentações (${p.movimentos.length})</h2></div>
    ${p.movimentos.length?`<table><tr><th>Data</th><th>Grau</th><th>Movimentação</th></tr>${p.movimentos.map(m=>`<tr><td>${br(m.data_hora)}</td><td>${esc(m.grau||'')}</td><td>${esc(m.nome)}${m.complemento?`<div class="mut">${esc(m.complemento)}</div>`:''}</td></tr>`).join('')}</table>`:'<div class="mut">Sem movimentações do DataJud.</div>'}`;
   abrir('m-ficha');

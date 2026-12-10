@@ -1,0 +1,153 @@
+"""Diário de Justiça Eletrônico Nacional (DJEN/CNJ) — API pública, sem login.
+
+Por número de processo traz todas as publicações, com órgão, classe, tipo de ato,
+link para o documento e o cabeçalho de partes (AUTOR, RÉU, RECLAMANTE, ADVOGADO...),
+que o DataJud não fornece.
+"""
+import html
+import re
+
+import requests
+
+API = "https://comunicaapi.pje.jus.br/api/v1/comunicacao"
+MEU_OAB = "70659"
+MEU_NOME = "ADALBERTO BUENO"
+UA = {"User-Agent": "Mozilla/5.0 (JuridicoSmart)"}
+
+# papéis que indicam cada polo no cabeçalho das publicações
+ATIVO = ("AUTOR", "RECLAMANTE", "REQUERENTE", "EXEQUENTE", "EMBARGANTE", "IMPETRANTE",
+         "AGRAVANTE", "RECORRENTE", "APELANTE", "EMBARGADO_ATIVO", "CREDOR", "INVENTARIANTE")
+PASSIVO = ("RÉU", "REU", "RECLAMADO", "RECLAMADA", "REQUERIDO", "REQUERIDA", "EXECUTADO",
+           "EXECUTADA", "EMBARGADO", "EMBARGADA", "IMPETRADO", "AGRAVADO", "AGRAVADA",
+           "RECORRIDO", "RECORRIDA", "APELADO", "APELADA", "DEVEDOR")
+
+
+def texto_limpo(h):
+    h = re.sub(r"(?is)<(style|script|head)[^>]*>.*?</\1>", " ", h or "")
+    h = re.sub(r"(?i)<br\s*/?>|</p>|</tr>|</section>|</div>", "\n", h)
+    h = html.unescape(re.sub(r"<[^>]+>", " ", h))
+    h = re.sub(r"[ \t\xa0]+", " ", h)
+    return re.sub(r"\n\s*\n+", "\n", h).strip()
+
+
+def _cabecalho(h):
+    """Pares (papel, nome) das tabelas de cabeçalho: <td>AUTOR</td><td>: NOME</td>."""
+    pares = []
+    for papel, nome in re.findall(r"(?is)<td[^>]*>\s*([^<]{2,40}?)\s*</td>\s*<td[^>]*>\s*:?\s*([^<]+?)\s*</td>", h or ""):
+        papel = html.unescape(papel).strip().upper().rstrip(":")
+        nome = html.unescape(nome).strip().lstrip(":").strip()
+        if nome:
+            pares.append((papel, nome))
+    return pares
+
+
+def _polo(papel):
+    p = papel.replace("(A)", "").replace("(S)", "").strip()
+    if any(p.startswith(x) for x in ATIVO):
+        return "ativo"
+    if any(p.startswith(x) for x in PASSIVO):
+        return "passivo"
+    return None
+
+
+def _chave_adv(nome):
+    m = re.search(r"OAB\s*([A-Z]{2})\s*0*(\d+)", nome.upper())
+    return f"{m.group(1)}{m.group(2)}" if m else nome.upper()
+
+
+def buscar(numero, max_paginas=10):
+    itens = []
+    for pag in range(1, max_paginas + 1):
+        r = requests.get(API, params={"numeroProcesso": numero, "itensPorPagina": 100, "pagina": pag},
+                         headers=UA, timeout=30)
+        r.raise_for_status()
+        j = r.json()
+        lote = j.get("items") or []
+        itens += lote
+        if len(lote) < 100 or len(itens) >= (j.get("count") or 0):
+            break
+    return itens
+
+
+def montar(itens):
+    """Resumo para a ficha + lista de publicações."""
+    if not itens:
+        return None
+    itens = sorted(itens, key=lambda i: i.get("data_disponibilizacao") or "", reverse=True)
+    ativo, passivo, advs, outros = {}, {}, {}, {}
+    for it in itens:
+        for papel, nome in _cabecalho(it.get("texto")):
+            if papel.startswith("ADVOGAD") or papel.startswith("PROCURADOR"):
+                advs.setdefault(_chave_adv(nome), nome)
+            elif papel.startswith(("RELATOR", "JUIZ", "MAGISTRAD")):
+                continue
+            else:
+                polo = _polo(papel)
+                alvo = ativo if polo == "ativo" else passivo if polo == "passivo" else outros
+                alvo.setdefault(nome, papel.title())
+        for d in it.get("destinatarios") or []:
+            nome = (d.get("nome") or "").strip()
+            if not nome or nome in ativo or nome in passivo:
+                continue
+            if d.get("polo") == "A":
+                ativo[nome] = "Polo ativo"
+            elif d.get("polo") == "P":
+                passivo[nome] = "Polo passivo"
+        for a in it.get("destinatarioadvogados") or []:
+            adv = a.get("advogado") or {}
+            if adv.get("nome"):
+                nome = f"{adv['nome']} (OAB {adv.get('uf_oab', '')}{str(adv.get('numero_oab', '')).zfill(6)})"
+                advs.setdefault(_chave_adv(nome), nome)
+
+    # quem o escritório representa: o advogado vem logo abaixo da parte no cabeçalho
+    nosso_polo, nosso_cliente = None, None
+    for it in itens:
+        ultima = (None, None)
+        for papel, nome in _cabecalho(it.get("texto")):
+            if papel.startswith("ADVOGAD"):
+                if MEU_OAB in re.sub(r"\D", "", nome) or MEU_NOME in nome.upper():
+                    if ultima[0] and not nosso_polo:
+                        nosso_polo, nosso_cliente = ultima
+            elif _polo(papel):
+                ultima = (_polo(papel), nome)
+        if nosso_polo:
+            break
+    if not nosso_polo:  # alternativa: destinatários das intimações dirigidas ao escritório
+        for it in itens:
+            if any(MEU_OAB == str((a.get("advogado") or {}).get("numero_oab", "")).lstrip("0")
+                   for a in it.get("destinatarioadvogados") or []):
+                ds = it.get("destinatarios") or []
+                if len(ds) == 1 and ds[0].get("polo") in ("A", "P"):
+                    nosso_polo = "ativo" if ds[0]["polo"] == "A" else "passivo"
+                    nosso_cliente = ds[0].get("nome")
+                    break
+
+    rec = itens[0]
+    publicacoes = [{
+        "id": str(i.get("id")),
+        "data": i.get("data_disponibilizacao"),
+        "tribunal": i.get("siglaTribunal"),
+        "orgao": i.get("nomeOrgao"),
+        "tipo": i.get("tipoDocumento") or i.get("tipoComunicacao"),
+        "texto": texto_limpo(i.get("texto"))[:6000],
+        "link": i.get("link"),
+        "destinatarios": ", ".join(d.get("nome", "") for d in (i.get("destinatarios") or [])),
+    } for i in itens]
+
+    fmt = lambda d: "; ".join(f"{n} ({p})" if p else n for n, p in d.items()) or None
+    return {
+        "orgao": rec.get("nomeOrgao"),
+        "classe": (rec.get("nomeClasse") or "").capitalize() or None,
+        "tribunal": rec.get("siglaTribunal"),
+        "polo_ativo": fmt(ativo),
+        "polo_passivo": fmt(passivo),
+        "outros_participantes": fmt(outros),
+        "advogados": "; ".join(advs.values()) or None,
+        "nosso_polo": nosso_polo,
+        "nosso_cliente": nosso_cliente,
+        "publicacoes": publicacoes,
+    }
+
+
+def consultar(numero):
+    return montar(buscar(numero))

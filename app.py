@@ -7,9 +7,12 @@ Variáveis de ambiente obrigatórias no Render:
   ROBO_TOKEN               chave que o robô local usa para enviar intimações
 Opcional: DATAJUD_API_KEY (se o CNJ trocar a chave pública).
 """
+import base64
+import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 from datetime import datetime, timedelta
 from functools import wraps
@@ -18,11 +21,14 @@ from flask import Flask, jsonify, request, send_from_directory, session
 
 import datajud
 import db
+import djen
 import prazos as calc
 
 app = Flask(__name__, static_folder="static")
 app.config.update(
-    SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
+    SECRET_KEY=os.environ.get("SECRET_KEY") or hashlib.sha256(
+        ("js-sessao|" + os.environ.get("APP_SENHA", "") + os.environ.get("TURSO_TOKEN", "")).encode()).hexdigest()
+    if os.environ.get("APP_SENHA") else secrets.token_hex(32),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("RENDER") is not None,
@@ -43,8 +49,13 @@ def erro(msg, code=400):
 
 
 def _robo_ok():
+    """O robô local se identifica com o mesmo usuário e senha (HTTP Basic) ou com ROBO_TOKEN."""
     tok = request.headers.get("X-Robo-Token", "")
-    return bool(ROBO_TOKEN) and hmac.compare_digest(tok, ROBO_TOKEN)
+    if ROBO_TOKEN and tok and hmac.compare_digest(tok, ROBO_TOKEN):
+        return True
+    auth = request.authorization
+    return bool(auth and APP_USUARIO and APP_SENHA and hmac.compare_digest(auth.username or "", APP_USUARIO)
+                and hmac.compare_digest(auth.password or "", APP_SENHA))
 
 
 def login_requerido(permite_robo=False):
@@ -115,7 +126,8 @@ def _cliente_id(nome):
 # ---------------------------------------------------------------- processos
 CAMPOS_FICHA = ["tribunal", "sistema", "grau", "classe", "assuntos", "orgao", "data_ajuizamento",
                 "ultima_movimentacao", "ultima_movimentacao_data"]
-CAMPOS_EDITAVEIS = ["polo", "area", "parte_contraria", "valor_causa", "situacao", "observacoes"] + CAMPOS_FICHA
+CAMPOS_DJEN = ["polo_ativo", "polo_passivo", "outros_participantes", "advogados"]
+CAMPOS_EDITAVEIS = ["polo", "area", "parte_contraria", "valor_causa", "situacao", "observacoes"] + CAMPOS_FICHA + CAMPOS_DJEN
 
 
 def _gravar_ficha(pid, ficha):
@@ -173,20 +185,60 @@ def _num(v):
 
 
 def _atualizar_datajud(pid, n):
+    """Monta a ficha juntando DataJud (andamento) e DJEN (partes, advogados, publicações)."""
+    avisos = []
+    # 1) DataJud
     try:
         res = datajud.consultar(n)
-    except Exception as e:
-        return f"Não foi possível consultar o DataJud agora ({e}). A ficha pode ser atualizada depois."
-    if not res["ficha"] and len(res["erros"]) == len(res["info"]["indices"]):
-        return "O DataJud não respondeu agora (" + "; ".join(res["erros"]) + "). Use “Atualizar pelo DataJud” mais tarde."
-    if not res["ficha"]:
-        msg ="Processo não encontrado no DataJud (pode estar em segredo de justiça ou ainda não indexado)."
-        if res["erros"]:
-            msg += " Falhas: " + "; ".join(res["erros"])
+        if res["ficha"]:
+            _gravar_ficha(pid, res["ficha"])
+            if res["erros"]:
+                avisos.append("DataJud parcial: " + "; ".join(res["erros"]))
+        elif len(res["erros"]) == len(res["info"]["indices"]):
+            avisos.append("O DataJud não respondeu agora (" + "; ".join(res["erros"]) + ").")
+        else:
+            avisos.append("Processo não está no DataJud (segredo de justiça ou ainda não indexado).")
         db.q("UPDATE processos SET datajud_atualizado_em = ? WHERE id = ?", agora(), pid)
-        return msg
-    _gravar_ficha(pid, res["ficha"])
-    return ("Consulta parcial: " + "; ".join(res["erros"])) if res["erros"] else None
+    except Exception as e:
+        avisos.append(f"Falha ao consultar o DataJud ({e}).")
+    # 2) DJEN
+    try:
+        f = djen.consultar(n)
+        if f:
+            _gravar_djen(pid, f)
+        else:
+            avisos.append("Nenhuma publicação no DJEN para esse número.")
+    except Exception as e:
+        avisos.append(f"Falha ao consultar o DJEN ({e}).")
+    return " ".join(avisos) or None
+
+
+def _gravar_djen(pid, f):
+    p = db.one("SELECT * FROM processos WHERE id = ?", pid)
+    sets = {c: f.get(c) for c in CAMPOS_DJEN}
+    sets["djen_atualizado_em"] = agora()
+    for c in ("orgao", "classe", "tribunal"):  # DJEN só completa o que o DataJud não trouxe
+        if not p.get(c) and f.get(c):
+            sets[c] = f[c]
+    if f.get("nosso_polo") and not p.get("polo"):
+        sets["polo"] = "autor" if f["nosso_polo"] == "ativo" else "reu"
+    polo = sets.get("polo") or p.get("polo")
+    if not p.get("parte_contraria") and polo:
+        contra = f.get("polo_passivo") if polo == "autor" else f.get("polo_ativo")
+        if contra:
+            sets["parte_contraria"] = re.sub(r"\s*\([^)]*\)$", "", contra.split(";")[0]).strip()
+    if not p.get("cliente_id") and f.get("nosso_cliente"):
+        sets["cliente_id"] = _cliente_id(f["nosso_cliente"])
+    cols = list(sets)
+    stmts = [(f"UPDATE processos SET {', '.join(c + ' = ?' for c in cols)}, atualizado_em = ? WHERE id = ?",
+              [sets[c] for c in cols] + [agora(), pid])]
+    for pub in f["publicacoes"]:
+        stmts.append(("INSERT OR REPLACE INTO publicacoes (id, processo_id, data, tribunal, orgao, tipo, texto, link, "
+                      "destinatarios) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      [pub["id"], pid, pub["data"], pub["tribunal"], pub["orgao"], pub["tipo"], pub["texto"],
+                       pub["link"], pub["destinatarios"]]))
+    for i in range(0, len(stmts), 50):
+        db.batch(stmts[i:i + 50])
 
 
 @app.route("/api/processos/<int:pid>")
@@ -198,6 +250,7 @@ def ver_processo(pid):
         return erro("Processo não encontrado.", 404)
     p["numero_formatado"] = datajud.formatar(p["numero"])
     p["movimentos"] = db.q("SELECT * FROM movimentos WHERE processo_id = ? ORDER BY data_hora DESC LIMIT 200", pid)
+    p["publicacoes"] = db.q("SELECT * FROM publicacoes WHERE processo_id = ? ORDER BY data DESC", pid)
     p["prazos"] = db.q("SELECT * FROM prazos WHERE processo_id = ? ORDER BY prazo_interno", pid)
     return jsonify(p)
 
@@ -233,6 +286,7 @@ def atualizar_processo(pid):
 @login_requerido()
 def apagar_processo(pid):
     db.batch([("DELETE FROM movimentos WHERE processo_id = ?", [pid]),
+              ("DELETE FROM publicacoes WHERE processo_id = ?", [pid]),
               ("DELETE FROM prazos WHERE processo_id = ?", [pid]),
               ("DELETE FROM processos WHERE id = ?", [pid])])
     return jsonify({"ok": True})

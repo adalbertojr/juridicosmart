@@ -3,9 +3,10 @@ import requests, re
 from datetime import date
 import time, os
 
-# Chave combinada com o servidor (variável ROBO_TOKEN no Render). Defina no Windows:
-#   setx JURIDICOSMART_TOKEN "a-mesma-chave"
-ROBO_TOKEN = os.environ.get("JURIDICOSMART_TOKEN", "")
+# O robô entra com o mesmo usuário e senha do site. Defina uma vez no Windows (Prompt de Comando):
+#   setx JURIDICOSMART_USUARIO "seu-usuario"
+#   setx JURIDICOSMART_SENHA "sua-senha"
+AUTH = (os.environ.get("JURIDICOSMART_USUARIO", ""), os.environ.get("JURIDICOSMART_SENHA", ""))
 
 NOME = "adalberto bueno junior"
 OAB_NUMERO = "70659"
@@ -198,7 +199,7 @@ def buscar():
     for i in unicas:
         for t in range(3):
             try:
-                r = requests.post(f"{SERVIDOR}/api/intimacoes", json=i, headers={"X-Robo-Token": ROBO_TOKEN}, timeout=30)
+                r = requests.post(f"{SERVIDOR}/api/intimacoes", json=i, auth=AUTH, timeout=30)
                 if r.status_code == 200:
                     ok += 1; print(f"  OK: {i.get('processo') or i['id']}"); break
                 elif t < 2: time.sleep(3)

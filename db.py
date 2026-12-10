@@ -113,6 +113,11 @@ SCHEMA = [
         orgao TEXT,
         data_ajuizamento TEXT,
         parte_contraria TEXT,
+        polo_ativo TEXT,
+        polo_passivo TEXT,
+        outros_participantes TEXT,
+        advogados TEXT,
+        djen_atualizado_em TEXT,
         valor_causa REAL,
         situacao TEXT DEFAULT 'ativo',        -- ativo | arquivado | encerrado
         observacoes TEXT,
@@ -130,6 +135,16 @@ SCHEMA = [
         nome TEXT,
         complemento TEXT,
         UNIQUE(processo_id, grau, data_hora, codigo))""",
+    """CREATE TABLE IF NOT EXISTS publicacoes (
+        id TEXT PRIMARY KEY,                  -- id da comunicação no DJEN
+        processo_id INTEGER NOT NULL,
+        data TEXT,
+        tribunal TEXT,
+        orgao TEXT,
+        tipo TEXT,
+        texto TEXT,
+        link TEXT,
+        destinatarios TEXT)""",
     """CREATE TABLE IF NOT EXISTS prazos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         processo_id INTEGER,
@@ -149,5 +164,14 @@ SCHEMA = [
 ]
 
 
+# colunas acrescentadas depois da criação (bancos antigos recebem via ALTER TABLE)
+MIGRACOES = [("processos", c) for c in
+             ("polo_ativo", "polo_passivo", "outros_participantes", "advogados", "djen_atualizado_em")]
+
+
 def init_db():
     batch([(s, ()) for s in SCHEMA])
+    cols = {r["name"] for r in q("PRAGMA table_info(processos)")}
+    for tabela, col in MIGRACOES:
+        if col not in cols:
+            q(f"ALTER TABLE {tabela} ADD COLUMN {col} TEXT")
