@@ -1,63 +1,20 @@
-# JurídicoSmart — Deploy no Render
+# JurídicoSmart
 
-## Passo a passo completo
+Sistema web do escritório (Render + Turso): processos, prazos e intimações.
 
-### 1. Criar conta no GitHub (grátis)
-Acesse https://github.com e crie uma conta gratuita com seu e-mail.
+## Módulo 1 (piloto)
+- **Processos**: cadastro pelo número CNJ; a ficha (tribunal, grau, sistema, classe, órgão, assuntos e movimentações) vem da API pública do DataJud/CNJ. Partes e valor da causa são preenchidos à mão (o DataJud não traz).
+- **Prazos**: contados a partir da publicação no Diário (TecnoJuris); só sábado e domingo deixam de contar; prazo interno = 1 dia útil antes do vencimento; no cível, data opcional de ciência no portal (Tema 1.180), e o prazo interno usa o vencimento mais cedo.
+- **Intimações**: recebidas do robô local (`robo/`), com botão para criar o prazo.
 
-### 2. Criar repositório
-- Clique em "New repository"
-- Nome: `juridicosmart`
-- Marque "Public"
-- Clique "Create repository"
+## Variáveis de ambiente (Render → Environment)
+| Variável | Para quê |
+|---|---|
+| `TURSO_URL` | endereço do banco Turso |
+| `TURSO_TOKEN` | token do banco (nunca no código) |
+| `APP_USUARIO`, `APP_SENHA` | login da interface |
+| `SECRET_KEY` | chave das sessões (o Render gera) |
+| `ROBO_TOKEN` | chave do robô local; no Windows: `setx JURIDICOSMART_TOKEN "mesma-chave"` |
+| `DATAJUD_API_KEY` | opcional, só se o CNJ trocar a chave pública |
 
-### 3. Fazer upload dos arquivos
-- Clique em "uploading an existing file"
-- Arraste todos os arquivos desta pasta (app.py, requirements.txt, render.yaml)
-- Clique "Commit changes"
-
-### 4. Conectar Render ao GitHub
-- Acesse https://render.com
-- Clique "New +" → "Web Service"
-- Conecte sua conta GitHub
-- Selecione o repositório "juridicosmart"
-- Clique "Connect"
-
-### 5. Configurar o serviço
-- Name: juridicosmart
-- Environment: Python 3
-- Build Command: `pip install -r requirements.txt`
-- Start Command: `gunicorn app:app`
-- Clique "Create Web Service"
-
-### 6. Aguardar o deploy
-O Render vai instalar as dependências e iniciar o servidor.
-Quando aparecer "Live", copie a URL (ex: https://juridicosmart.onrender.com)
-
-### 7. Configurar o frontend
-- Abra o arquivo index.html no navegador
-- Vá na aba "Configurações"
-- Cole a URL do Render
-- Clique "Salvar"
-
-Pronto! O sistema está funcionando.
-
-## Estrutura dos arquivos
-```
-juridicosmart/
-├── app.py              # Servidor Flask (backend)
-├── requirements.txt    # Dependências Python
-├── render.yaml         # Configuração do Render
-└── static/
-    └── index.html      # Interface web (frontend)
-```
-
-## Endpoints da API
-- GET  /api/status                    → Status do servidor
-- GET  /api/intimacoes/buscar         → Busca no comunica.pje.jus.br
-- GET  /api/intimacoes                → Lista intimações salvas
-- POST /api/intimacoes                → Salva uma intimação
-- PATCH /api/intimacoes/:id/status   → Atualiza status
-- GET  /api/agenda                    → Lista prazos
-- POST /api/agenda                    → Cria prazo
-- PATCH /api/agenda/:id/finalizar    → Finaliza prazo
+Sem `TURSO_URL`, o servidor usa um SQLite local (`local.db`) — útil para testes.

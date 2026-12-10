@@ -1,208 +1,349 @@
-from playwright.sync_api import sync_playwright
-import requests, re
-from datetime import date
-import time
+"""JurídicoSmart — servidor web (Render) com banco Turso.
 
-NOME = "adalberto bueno junior"
-OAB_NUMERO = "70659"
-OAB_UF = "rs"
-SERVIDOR = "https://juridicosmart.onrender.com"
-DATA_INICIO = "2026-04-17"
-DATA_FIM = "2026-04-17"
-ITENS_POR_PAGINA = 50
+Variáveis de ambiente obrigatórias no Render:
+  TURSO_URL, TURSO_TOKEN   banco
+  APP_USUARIO, APP_SENHA   login da interface
+  SECRET_KEY               chave das sessões (texto aleatório longo)
+  ROBO_TOKEN               chave que o robô local usa para enviar intimações
+Opcional: DATAJUD_API_KEY (se o CNJ trocar a chave pública).
+"""
+import hmac
+import json
+import os
+import secrets
+from datetime import datetime, timedelta
+from functools import wraps
 
-def limpar_html(texto):
-    if not texto: return ""
-    texto = re.sub(r'<style[^>]*>.*?</style>', ' ', texto, flags=re.DOTALL)
-    texto = re.sub(r'<script[^>]*>.*?</script>', ' ', texto, flags=re.DOTALL)
-    texto = re.sub(r'<[^>]+>', ' ', texto)
-    for ent, rep in [('&amp;','&'),('&lt;','<'),('&gt;','>'),('&nbsp;',' ')]:
-        texto = texto.replace(ent, rep)
-    texto = re.sub(r'\s*[{][^}]*[}]', '', texto)
-    texto = re.sub(r'\s+', ' ', texto)
-    return texto.strip()
+from flask import Flask, jsonify, request, send_from_directory, session
 
-def extrair_campos(texto):
-    r = {}
-    def pegar(*campos):
-        for campo in campos:
-            m = re.search(rf'{campo}[:\s]+(.+?)(?=\s+(?:Org|Par|Adv|Cla|Con|Dat|Tip|Mei|Int|com|$))', texto, re.IGNORECASE)
-            if m: return m.group(1).strip()
-        return ""
-    r["processo"] = pegar("Publica..o Processo", "Publicacao Processo", "Publicação Processo", "Processo")
-    r["orgao"] = pegar("Org.o", "Orgao")
-    partes = re.findall(r'Parte[:\s]+(.+?)(?=\s+(?:Parte|Advogado|Classe|Conte|Intim|\|))', texto, re.IGNORECASE)
-    r["partes"] = " x ".join([p.strip() for p in partes]) if partes else ""
-    advs = re.findall(r'Advogado[:\s]+(.+?)(?=\s+(?:Advogado|Classe|Conte|\|))', texto, re.IGNORECASE)
-    r["advogados"] = " | ".join([a.strip() for a in advs]) if advs else ""
-    m = re.search(r'Conte.do[:\s]+(.+?)(?=\s*Intim|comunicacao_id|$)', texto, re.IGNORECASE | re.DOTALL)
-    r["conteudo"] = m.group(1).strip() if m else ""
-    intims = re.findall(r'Intimado.?\s*/\s*Citado.?[:\s]+(.+?)(?=\s*\||comunicacao_id|$)', texto, re.IGNORECASE)
-    r["intimados"] = " | ".join([i.strip() for i in intims]) if intims else ""
-    m2 = re.search(r'comunicacao_id[:\s]+(\d+)', texto, re.IGNORECASE)
-    r["comunicacao_id"] = m2.group(1) if m2 else ""
-    r["classe"] = pegar("Classe")
-    r["tipo"] = pegar("Tipo de comunica.o")
-    r["diario"] = pegar("di.rio", "Diario")
-    return r
+import datajud
+import db
+import prazos as calc
 
-def buscar():
-    print("="*60)
-    print("  JuridicSmart — Buscando no DJN pelo nome")
-    print(f"  {NOME.upper()} | {DATA_INICIO}")
-    print("="*60)
-    
-    todas = {}
-    textos_djn = []  # textos capturados da pagina do DJN
+app = Flask(__name__, static_folder="static")
+app.config.update(
+    SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("RENDER") is not None,
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+)
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        ctx = browser.new_context(user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
-        page = ctx.new_page()
+APP_USUARIO = os.environ.get("APP_USUARIO", "")
+APP_SENHA = os.environ.get("APP_SENHA", "")
+ROBO_TOKEN = os.environ.get("ROBO_TOKEN", "")
 
-        def captura(response):
-            if "comunicaapi.pje.jus.br" in response.url and response.status == 200:
-                try:
-                    todas[response.url] = response.json()
-                    print(f"  API: ...{response.url[-50:]}")
-                except: pass
 
-        page.on("response", captura)
+def agora():
+    return datetime.now().isoformat(timespec="seconds")
 
-        # 1. Busca por OAB (para pegar IDs)
-        url_oab = (f"https://comunica.pje.jus.br/consulta"
-                   f"?dataDisponibilizacaoInicio={DATA_INICIO}&dataDisponibilizacaoFim={DATA_FIM}"
-                   f"&numeroOab={OAB_NUMERO}&ufOab={OAB_UF}&pagina=1&itensPorPagina={ITENS_POR_PAGINA}")
-        print("\n1. Buscando por OAB...")
-        page.goto(url_oab, wait_until="networkidle", timeout=30000)
-        page.wait_for_timeout(4000)
 
-        # 2. Busca por NOME no DJN (para pegar texto completo)
-        nome_url = NOME.replace(" ", "+")
-        url_nome = (f"https://comunica.pje.jus.br/consulta"
-                    f"?dataDisponibilizacaoInicio={DATA_INICIO}&dataDisponibilizacaoFim={DATA_FIM}"
-                    f"&nomeAdvogado={nome_url}&pagina=1&itensPorPagina={ITENS_POR_PAGINA}")
-        print("2. Buscando por nome...")
-        page.goto(url_nome, wait_until="networkidle", timeout=30000)
-        page.wait_for_timeout(4000)
+def erro(msg, code=400):
+    return jsonify({"erro": msg}), code
 
-        # 3. Captura texto da pagina (HTML renderizado)
-        print("3. Capturando texto da pagina...")
-        conteudo_pagina = limpar_html(page.content())
-        
-        # Extrai blocos de publicacao do texto da pagina
-        # Cada publicacao comeca com "Publicacao Processo:" ou "comunicacao_id:"
-        blocos = re.split(r'(?=Publica..o Processo:|comunicacao_id:)', conteudo_pagina, flags=re.IGNORECASE)
-        for bloco in blocos:
-            if "BUENO" in bloco.upper() or OAB_NUMERO in bloco:
-                textos_djn.append(bloco)
-                print(f"  Bloco DJN encontrado: {bloco[:80]}...")
 
-        # 4. Busca teor individual de cada ID
-        ids = []
-        for u, d in todas.items():
-            items = d if isinstance(d,list) else (d.get("comunicacoes") or d.get("content") or d.get("items") or d.get("data") or [])
-            for item in items:
-                id_ = item.get("id") or item.get("numeroComunicacao")
-                if id_ and str(id_) not in ids: ids.append(str(id_))
+def _robo_ok():
+    tok = request.headers.get("X-Robo-Token", "")
+    return bool(ROBO_TOKEN) and hmac.compare_digest(tok, ROBO_TOKEN)
 
-        print(f"\n4. Buscando teor de {len(ids)} intimacao(oes)...")
-        for id_ in ids[:30]:
-            print(f"  ID {id_}...")
-            try:
-                page.goto(f"https://comunica.pje.jus.br/comunicacao/{id_}", wait_until="networkidle", timeout=15000)
-                page.wait_for_timeout(2000)
-            except: pass
 
-        browser.close()
+def login_requerido(permite_robo=False):
+    def deco(f):
+        @wraps(f)
+        def w(*a, **kw):
+            if session.get("usuario") or (permite_robo and _robo_ok()):
+                return f(*a, **kw)
+            return erro("Faça login.", 401)
+        return w
+    return deco
 
-    # Processa dados da API
-    print("\nProcessando...")
-    mapa = {}
-    
-    for u, d in todas.items():
-        items = d if isinstance(d,list) else (d.get("comunicacoes") or d.get("content") or d.get("items") or d.get("data") or ([d] if "id" in d else []))
-        for item in items:
-            id_ = str(item.get("id") or item.get("numeroComunicacao") or "")
-            if not id_: continue
 
-            teor_raw = item.get("teor") or item.get("texto") or item.get("conteudo") or item.get("inteiroTeor") or ""
-            teor = limpar_html(teor_raw)
-            
-            # Tenta encontrar bloco DJN correspondente a este ID
-            bloco_djn = ""
-            for bloco in textos_djn:
-                if id_ in bloco:
-                    bloco_djn = bloco
-                    break
-            
-            # Usa bloco DJN se disponivel, senao usa teor da API
-            texto_base = bloco_djn if bloco_djn else teor
-            campos = extrair_campos(texto_base) if texto_base else {}
-            
-            com_id = campos.get("comunicacao_id") or id_
-            ant = mapa.get(com_id, {})
+# ---------------------------------------------------------------- autenticação
+@app.route("/")
+def index():
+    return send_from_directory("static", "index.html")
 
-            partes_api = item.get("partes") or []
-            nomes_api = " x ".join([p.get("nome","") for p in partes_api]) if isinstance(partes_api,list) else ""
 
-            processo = campos.get("processo") or item.get("numeroProcesso") or ant.get("processo","")
-            orgao = campos.get("orgao") or item.get("nomeOrgao") or ant.get("orgao","")
-            partes = campos.get("partes") or nomes_api or ant.get("partes","")
-            advogados = campos.get("advogados") or ant.get("advogados","")
-            conteudo = campos.get("conteudo") or ant.get("conteudo","")
-            intimados = campos.get("intimados") or ant.get("intimados","")
-            diario = campos.get("diario") or item.get("siglaTribunal") or item.get("nomeOrgao") or ant.get("diario","DJN")
+@app.route("/api/status")
+def status():
+    return jsonify({"status": "ok", "versao": "7.0-piloto", "data": agora()})
 
-            txt = ""
-            if processo: txt += f"Processo: {processo}\n"
-            if orgao: txt += f"Orgao: {orgao}\n"
-            if campos.get("tipo"): txt += f"Tipo: {campos['tipo']}\n"
-            if campos.get("classe"): txt += f"Classe: {campos['classe']}\n"
-            if partes: txt += f"Partes: {partes}\n"
-            if advogados: txt += f"Advogados: {advogados}\n"
-            if intimados: txt += f"Intimados: {intimados}\n"
-            if conteudo: txt += f"\n{conteudo}"
-            if not txt: txt = texto_base[:500] if texto_base else f"Intimacao {com_id}"
 
-            novo = {
-                "id": com_id,
-                "diario": diario,
-                "disponibilizacao": item.get("dataDisponibilizacao") or ant.get("disponibilizacao", DATA_INICIO),
-                "publicacao": item.get("dataPublicacao") or ant.get("publicacao", DATA_FIM),
-                "numero": str(item.get("numeroComunicacao") or com_id),
-                "processo": processo,
-                "orgao": orgao,
-                "partes": partes,
-                "texto": txt,
-                "status": "pendente"
-            }
+@app.route("/api/login", methods=["POST"])
+def login():
+    d = request.json or {}
+    if not APP_USUARIO or not APP_SENHA:
+        return erro("Login não configurado no servidor (APP_USUARIO/APP_SENHA).", 500)
+    ok = hmac.compare_digest(d.get("usuario", ""), APP_USUARIO) and \
+        hmac.compare_digest(d.get("senha", ""), APP_SENHA)
+    if not ok:
+        return erro("Usuário ou senha incorretos.", 401)
+    session.permanent = True
+    session["usuario"] = APP_USUARIO
+    return jsonify({"ok": True})
 
-            if len(novo["texto"]) >= len(ant.get("texto","")): mapa[com_id] = novo
-            elif com_id not in mapa: mapa[com_id] = novo
 
-    unicas = list(mapa.values())
-    print(f"  {len(unicas)} intimacao(oes) encontrada(s)\n")
-    
-    if not unicas:
-        print("Nenhuma intimacao encontrada.")
-        input("\nEnter para fechar...")
-        return
+@app.route("/api/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return jsonify({"ok": True})
 
-    print(f"Enviando para {SERVIDOR}...")
-    ok = 0
-    for i in unicas:
-        for t in range(3):
-            try:
-                r = requests.post(f"{SERVIDOR}/api/intimacoes", json=i, timeout=30)
-                if r.status_code == 200:
-                    ok += 1; print(f"  OK: {i.get('processo') or i['id']}"); break
-                elif t < 2: time.sleep(3)
-            except:
-                if t < 2: print(f"  Tentando {t+2}/3..."); time.sleep(5)
-                else: print(f"  Falhou: {i['id']}")
 
-    print(f"\n{'='*60}\n  {ok} enviada(s)!\n  Acesse: {SERVIDOR}\n{'='*60}")
-    input("\nEnter para fechar...")
+@app.route("/api/me")
+def me():
+    return jsonify({"usuario": session.get("usuario")})
 
-buscar()
+
+# ---------------------------------------------------------------- clientes
+@app.route("/api/clientes")
+@login_requerido()
+def listar_clientes():
+    return jsonify(db.q("SELECT * FROM clientes ORDER BY nome"))
+
+
+def _cliente_id(nome):
+    nome = (nome or "").strip()
+    if not nome:
+        return None
+    c = db.one("SELECT id FROM clientes WHERE nome = ?", nome)
+    if c:
+        return c["id"]
+    db.q("INSERT INTO clientes (nome, criado_em) VALUES (?, ?)", nome, agora())
+    return db.one("SELECT id FROM clientes WHERE nome = ?", nome)["id"]
+
+
+# ---------------------------------------------------------------- processos
+CAMPOS_FICHA = ["tribunal", "sistema", "grau", "classe", "assuntos", "orgao", "data_ajuizamento",
+                "ultima_movimentacao", "ultima_movimentacao_data"]
+CAMPOS_EDITAVEIS = ["polo", "area", "parte_contraria", "valor_causa", "situacao", "observacoes"] + CAMPOS_FICHA
+
+
+def _gravar_ficha(pid, ficha):
+    sets = ", ".join(f"{c} = ?" for c in CAMPOS_FICHA)
+    stmts = [(f"UPDATE processos SET {sets}, datajud_atualizado_em = ?, atualizado_em = ? WHERE id = ?",
+              [ficha.get(c) for c in CAMPOS_FICHA] + [agora(), agora(), pid])]
+    for m in ficha["movimentos"]:
+        stmts.append(("INSERT OR IGNORE INTO movimentos (processo_id, grau, data_hora, codigo, nome, complemento) "
+                      "VALUES (?, ?, ?, ?, ?, ?)",
+                      [pid, m["grau"], m["data_hora"], m["codigo"], m["nome"], m["complemento"]]))
+    for i in range(0, len(stmts), 100):
+        db.batch(stmts[i:i + 100])
+
+
+@app.route("/api/processos")
+@login_requerido()
+def listar_processos():
+    rows = db.q("""
+        SELECT p.*, c.nome AS cliente,
+          (SELECT MIN(prazo_interno) FROM prazos pz WHERE pz.processo_id = p.id AND pz.status = 'aberto') AS proximo_prazo
+        FROM processos p LEFT JOIN clientes c ON c.id = p.cliente_id
+        ORDER BY c.nome, p.numero""")
+    for r in rows:
+        r["numero_formatado"] = datajud.formatar(r["numero"])
+    return jsonify(rows)
+
+
+@app.route("/api/processos", methods=["POST"])
+@login_requerido()
+def criar_processo():
+    d = request.json or {}
+    try:
+        n = datajud.limpar_numero(d.get("numero"))
+        info = datajud.info_numero(n)
+    except ValueError as e:
+        return erro(str(e))
+    if db.one("SELECT id FROM processos WHERE numero = ?", n):
+        return erro("Esse processo já está cadastrado.")
+    db.q("""INSERT INTO processos (numero, cliente_id, polo, area, tribunal, parte_contraria, valor_causa,
+              observacoes, criado_em, atualizado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+         n, _cliente_id(d.get("cliente")), d.get("polo"), d.get("area") or info["area"], info["tribunal"],
+         d.get("parte_contraria"), _num(d.get("valor_causa")), d.get("observacoes"), agora(), agora())
+    pid = db.one("SELECT id FROM processos WHERE numero = ?", n)["id"]
+    aviso = _atualizar_datajud(pid, n)
+    return jsonify({"ok": True, "id": pid, "aviso": aviso})
+
+
+def _num(v):
+    if v in (None, ""):
+        return None
+    try:
+        return float(str(v).replace(".", "").replace(",", ".")) if isinstance(v, str) else float(v)
+    except ValueError:
+        return None
+
+
+def _atualizar_datajud(pid, n):
+    try:
+        res = datajud.consultar(n)
+    except Exception as e:
+        return f"Não foi possível consultar o DataJud agora ({e}). A ficha pode ser atualizada depois."
+    if not res["ficha"] and len(res["erros"]) == len(res["info"]["indices"]):
+        return "O DataJud não respondeu agora (" + "; ".join(res["erros"]) + "). Use “Atualizar pelo DataJud” mais tarde."
+    if not res["ficha"]:
+        msg ="Processo não encontrado no DataJud (pode estar em segredo de justiça ou ainda não indexado)."
+        if res["erros"]:
+            msg += " Falhas: " + "; ".join(res["erros"])
+        db.q("UPDATE processos SET datajud_atualizado_em = ? WHERE id = ?", agora(), pid)
+        return msg
+    _gravar_ficha(pid, res["ficha"])
+    return ("Consulta parcial: " + "; ".join(res["erros"])) if res["erros"] else None
+
+
+@app.route("/api/processos/<int:pid>")
+@login_requerido()
+def ver_processo(pid):
+    p = db.one("SELECT p.*, c.nome AS cliente FROM processos p LEFT JOIN clientes c ON c.id = p.cliente_id "
+               "WHERE p.id = ?", pid)
+    if not p:
+        return erro("Processo não encontrado.", 404)
+    p["numero_formatado"] = datajud.formatar(p["numero"])
+    p["movimentos"] = db.q("SELECT * FROM movimentos WHERE processo_id = ? ORDER BY data_hora DESC LIMIT 200", pid)
+    p["prazos"] = db.q("SELECT * FROM prazos WHERE processo_id = ? ORDER BY prazo_interno", pid)
+    return jsonify(p)
+
+
+@app.route("/api/processos/<int:pid>", methods=["PATCH"])
+@login_requerido()
+def editar_processo(pid):
+    d = request.json or {}
+    sets, args = [], []
+    for c in CAMPOS_EDITAVEIS:
+        if c in d:
+            sets.append(f"{c} = ?")
+            args.append(_num(d[c]) if c == "valor_causa" else (d[c] or None))
+    if "cliente" in d:
+        sets.append("cliente_id = ?")
+        args.append(_cliente_id(d["cliente"]))
+    if not sets:
+        return erro("Nada para alterar.")
+    db.q(f"UPDATE processos SET {', '.join(sets)}, atualizado_em = ? WHERE id = ?", *args, agora(), pid)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/processos/<int:pid>/atualizar", methods=["POST"])
+@login_requerido()
+def atualizar_processo(pid):
+    p = db.one("SELECT numero FROM processos WHERE id = ?", pid)
+    if not p:
+        return erro("Processo não encontrado.", 404)
+    return jsonify({"ok": True, "aviso": _atualizar_datajud(pid, p["numero"])})
+
+
+@app.route("/api/processos/<int:pid>", methods=["DELETE"])
+@login_requerido()
+def apagar_processo(pid):
+    db.batch([("DELETE FROM movimentos WHERE processo_id = ?", [pid]),
+              ("DELETE FROM prazos WHERE processo_id = ?", [pid]),
+              ("DELETE FROM processos WHERE id = ?", [pid])])
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- prazos
+def _validar_prazo(d):
+    if not d.get("descricao"):
+        raise ValueError("Informe a descrição do prazo (ex.: Contestação, Recurso Ordinário).")
+    if not d.get("data_publicacao"):
+        raise ValueError("Informe a data de publicação no Diário (TecnoJuris).")
+    dias = int(d.get("dias") or 0)
+    contagem = d.get("contagem") or "uteis"
+    if contagem not in ("uteis", "corridos"):
+        raise ValueError("Contagem inválida.")
+    return dias, contagem, calc.calcular(d["data_publicacao"], dias, contagem, d.get("data_portal") or None)
+
+
+@app.route("/api/prazos/calcular", methods=["POST"])
+@login_requerido()
+def calcular_prazo():
+    try:
+        _, _, r = _validar_prazo({"descricao": "-", **(request.json or {})})
+    except (ValueError, TypeError) as e:
+        return erro(str(e))
+    return jsonify(r)
+
+
+@app.route("/api/prazos")
+@login_requerido()
+def listar_prazos():
+    status = request.args.get("status", "aberto")
+    sql = """SELECT pz.*, p.numero, p.area, c.nome AS cliente FROM prazos pz
+             LEFT JOIN processos p ON p.id = pz.processo_id LEFT JOIN clientes c ON c.id = p.cliente_id"""
+    rows = db.q(sql + " WHERE pz.status = ? ORDER BY pz.prazo_interno", status) if status != "todos" \
+        else db.q(sql + " ORDER BY pz.prazo_interno DESC")
+    for r in rows:
+        r["numero_formatado"] = datajud.formatar(r.get("numero"))
+    return jsonify(rows)
+
+
+@app.route("/api/prazos", methods=["POST"])
+@login_requerido()
+def criar_prazo():
+    d = request.json or {}
+    try:
+        dias, contagem, r = _validar_prazo(d)
+    except (ValueError, TypeError) as e:
+        return erro(str(e))
+    db.q("""INSERT INTO prazos (processo_id, descricao, dias, contagem, data_publicacao, vencimento, data_portal,
+              vencimento_portal, prazo_interno, intimacao_id, observacoes, criado_em, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+         d.get("processo_id") or None, d["descricao"], dias, contagem, d["data_publicacao"][:10], r["vencimento"],
+         (d.get("data_portal") or None), r["vencimento_portal"], r["prazo_interno"], d.get("intimacao_id"),
+         d.get("observacoes"), agora(), agora())
+    if d.get("intimacao_id"):
+        db.q("UPDATE intimacoes SET status = 'confirmada' WHERE id = ?", d["intimacao_id"])
+    return jsonify({"ok": True, **r})
+
+
+@app.route("/api/prazos/<int:zid>", methods=["PATCH"])
+@login_requerido()
+def editar_prazo(zid):
+    d = request.json or {}
+    if d.get("status") not in ("aberto", "cumprido", "descartado"):
+        return erro("Status inválido.")
+    db.q("UPDATE prazos SET status = ?, atualizado_em = ? WHERE id = ?", d["status"], agora(), zid)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/prazos/<int:zid>", methods=["DELETE"])
+@login_requerido()
+def apagar_prazo(zid):
+    db.q("DELETE FROM prazos WHERE id = ?", zid)
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- intimações (robô)
+@app.route("/api/intimacoes")
+@login_requerido()
+def listar_intimacoes():
+    out = []
+    for row in db.q("SELECT dados, status FROM intimacoes WHERE status != 'apagada' ORDER BY criado_em DESC"):
+        try:
+            item = json.loads(row["dados"])
+        except (TypeError, ValueError):
+            item = {}
+        item["status"] = row["status"]
+        out.append(item)
+    return jsonify(out)
+
+
+@app.route("/api/intimacoes", methods=["POST"])
+@login_requerido(permite_robo=True)
+def salvar_intimacao():
+    d = request.json or {}
+    if not d.get("id"):
+        return erro("Intimação sem id.")
+    db.q("INSERT OR REPLACE INTO intimacoes (id, dados, status, criado_em) VALUES (?, ?, ?, ?)",
+         str(d["id"]), json.dumps(d, ensure_ascii=False), d.get("status", "pendente"), agora())
+    return jsonify({"ok": True})
+
+
+@app.route("/api/intimacoes/<iid>/status", methods=["PATCH"])
+@login_requerido()
+def status_intimacao(iid):
+    db.q("UPDATE intimacoes SET status = ? WHERE id = ?", (request.json or {}).get("status", "pendente"), iid)
+    return jsonify({"ok": True})
+
+
+db.init_db()
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
