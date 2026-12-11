@@ -406,7 +406,7 @@ def robo_complemento():
         n = datajud.limpar_numero(d.get("numero"))
     except ValueError as e:
         return erro(str(e))
-    p = db.one("SELECT id, valor_causa_fonte FROM processos WHERE numero = ?", n)
+    p = db.one("SELECT id, valor_causa_fonte, polo, parte_contraria FROM processos WHERE numero = ?", n)
     if not p:
         return erro("Processo não cadastrado.", 404)
     sets = {}
@@ -417,6 +417,10 @@ def robo_complemento():
               "data_ajuizamento", "ultima_movimentacao", "ultima_movimentacao_data"):
         if d.get(c):
             sets[c] = d[c]
+    if not p.get("parte_contraria") and p.get("polo"):
+        contra = d.get("polo_passivo") if p["polo"] == "autor" else d.get("polo_ativo")
+        if contra:
+            sets["parte_contraria"] = re.sub(r"\s*\([^)]*\)$", "", contra.split(";")[0]).strip()
     stmts = []
     if sets:
         cols = list(sets)
