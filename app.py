@@ -48,10 +48,16 @@ def erro(msg, code=400):
     return jsonify({"erro": msg}), code
 
 
+def _hash(t):
+    return hashlib.sha256(t.encode()).hexdigest()
+
+
 def _robo_ok():
-    """O robô local se identifica com o mesmo usuário e senha (HTTP Basic) ou com ROBO_TOKEN."""
+    """O robô local se identifica com um token pareado (aprovado no site), ROBO_TOKEN ou usuário/senha."""
     tok = request.headers.get("X-Robo-Token", "")
     if ROBO_TOKEN and tok and hmac.compare_digest(tok, ROBO_TOKEN):
+        return True
+    if tok and db.one("SELECT 1 AS ok FROM robo_tokens WHERE token_hash = ? AND aprovado = 1", _hash(tok)):
         return True
     auth = request.authorization
     return bool(auth and APP_USUARIO and APP_SENHA and hmac.compare_digest(auth.username or "", APP_USUARIO)
@@ -103,6 +109,59 @@ def logout():
 @app.route("/api/me")
 def me():
     return jsonify({"usuario": session.get("usuario")})
+
+
+# ---------------------------------------------------------------- pareamento do robô (sem senha)
+@app.route("/api/robo/parear", methods=["POST"])
+def robo_parear():
+    """O robô pede acesso: recebe um token (ainda inválido) e um código para aprovar no site."""
+    token = secrets.token_urlsafe(32)
+    codigo = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+    disp = ((request.json or {}).get("dispositivo") or "")[:60]
+    db.q("INSERT INTO robo_tokens (token_hash, codigo, aprovado, dispositivo, criado_em) VALUES (?, ?, 0, ?, ?)",
+         _hash(token), codigo, disp, agora())
+    return jsonify({"token": token, "codigo": codigo,
+                    "aprovar_em": request.host_url.rstrip("/") + "/parear?codigo=" + codigo})
+
+
+@app.route("/api/robo/status")
+def robo_status():
+    return jsonify({"aprovado": _robo_ok()})
+
+
+@app.route("/parear")
+def pagina_parear():
+    codigo = re.sub(r"[^A-Z0-9]", "", (request.args.get("codigo") or "").upper())[:6]
+    p = db.one("SELECT dispositivo, aprovado, criado_em FROM robo_tokens WHERE codigo = ? ORDER BY criado_em DESC",
+               codigo) if codigo else None
+    if not session.get("usuario"):
+        corpo = "<p>Entre no JurídicoSmart primeiro e abra este link de novo.</p><p><a href='/'>Entrar</a></p>"
+    elif not p:
+        corpo = "<p>Código não encontrado.</p>"
+    elif p["aprovado"]:
+        corpo = f"<p>O robô <b>{p['dispositivo'] or ''}</b> já está autorizado.</p>"
+    else:
+        corpo = (f"<p>Autorizar o robô <b>{p['dispositivo'] or 'local'}</b> (código <b>{codigo}</b>, pedido em "
+                 f"{p['criado_em'][:16].replace('T', ' ')}) a enviar dados ao JurídicoSmart?</p>"
+                 f"<form method='post' action='/api/robo/aprovar'><input type='hidden' name='codigo' value='{codigo}'>"
+                 f"<button id='aprovar' style='padding:10px 18px;background:#1d4e89;color:#fff;border:0;border-radius:6px'>"
+                 f"Autorizar</button></form>")
+    return (f"<!DOCTYPE html><html lang='pt-BR'><meta charset='utf-8'><title>Parear robô</title>"
+            f"<body style='font-family:system-ui;max-width:520px;margin:12vh auto'><h2>JurídicoSmart · robô</h2>{corpo}</body></html>")
+
+
+@app.route("/api/robo/aprovar", methods=["POST"])
+@login_requerido()
+def robo_aprovar():
+    codigo = re.sub(r"[^A-Z0-9]", "", ((request.form.get("codigo") or (request.json or {}).get("codigo") if request.is_json
+                                        else request.form.get("codigo")) or "").upper())[:6]
+    db.q("UPDATE robo_tokens SET aprovado = 1 WHERE codigo = ? AND aprovado = 0 AND criado_em > ?",
+         codigo, (datetime.now() - timedelta(minutes=30)).isoformat(timespec="seconds"))
+    ok = db.one("SELECT 1 AS ok FROM robo_tokens WHERE codigo = ? AND aprovado = 1", codigo)
+    if request.is_json:
+        return jsonify({"ok": bool(ok)})
+    return (f"<!DOCTYPE html><meta charset='utf-8'><body style='font-family:system-ui;max-width:520px;margin:12vh auto'>"
+            f"<h2>{'Robô autorizado ✔' if ok else 'Código expirado ou inválido'}</h2></body>")
 
 
 # ---------------------------------------------------------------- clientes

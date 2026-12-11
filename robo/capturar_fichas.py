@@ -6,10 +6,10 @@ O site informa quais processos ainda estão sem valor da causa (/api/robo/penden
 o robô abre cada um no sistema certo e devolve os dados (/api/robo/complemento).
 
 Uso:
-  py capturar_fichas.py --cadastrar   (uma vez: usuário e senha do JurídicoSmart, guardados no Windows)
-  py capturar_fichas.py [--visivel]
+  py capturar_fichas.py
+Na primeira vez o robô pede autorização ao site (pareamento, sem senha): basta aprovar o código
+em https://juridicosmart.onrender.com/parear estando logado.
 """
-import getpass
 import re
 import sys
 
@@ -23,24 +23,40 @@ from login import abrir_sessao_assistida, avisar, esperar
 SERVIDOR = "https://juridicosmart.onrender.com"
 
 
-def credenciais():
-    u = keyring.get_password(config.SERVICO_KEYRING, "juridicosmart:usuario")
-    s = keyring.get_password(config.SERVICO_KEYRING, "juridicosmart:senha")
-    if not (u and s):
-        print("Primeira vez: informe o login do JurídicoSmart (fica guardado no Windows).")
-        cadastrar()
-        return credenciais()
-    return u, s
+def _hdr(tok):
+    return {"X-Robo-Token": tok}
 
 
-def cadastrar():
-    u = input("Usuário do JurídicoSmart: ").strip()
-    s = getpass.getpass("Senha do JurídicoSmart: ").strip()
-    keyring.set_password(config.SERVICO_KEYRING, "juridicosmart:usuario", u)
-    keyring.set_password(config.SERVICO_KEYRING, "juridicosmart:senha", s)
-    r = requests.get(f"{SERVIDOR}/api/robo/pendentes", auth=(u, s), timeout=90)
-    print("OK, acesso confirmado." if r.ok else
-          ("Usuário ou senha não conferem com o site." if r.status_code == 401 else f"O site respondeu {r.status_code}."))
+def parear():
+    """Pede acesso ao site; a autorização é dada no JurídicoSmart (logado), sem senha."""
+    import socket, time
+    r = requests.post(f"{SERVIDOR}/api/robo/parear", json={"dispositivo": socket.gethostname()}, timeout=120)
+    r.raise_for_status()
+    d = r.json()
+    keyring.set_password(config.SERVICO_KEYRING, "juridicosmart:token", d["token"])
+    print(f"Pedido de autorização enviado. Código: {d['codigo']}")
+    print(f"Aprovar em: {d['aprovar_em']}")
+    try:
+        avisar(f"JurídicoSmart: autorize o robô (código {d['codigo']}) em {d['aprovar_em']}")
+    except Exception:
+        pass
+    for _ in range(180):  # até 15 minutos
+        time.sleep(5)
+        if requests.get(f"{SERVIDOR}/api/robo/status", headers=_hdr(d["token"]), timeout=60).json().get("aprovado"):
+            print("Robô autorizado.")
+            return d["token"]
+    sys.exit("Autorização não recebida em 15 minutos. Rode de novo.")
+
+
+def token():
+    tok = keyring.get_password(config.SERVICO_KEYRING, "juridicosmart:token")
+    if tok:
+        try:
+            if requests.get(f"{SERVIDOR}/api/robo/status", headers=_hdr(tok), timeout=120).json().get("aprovado"):
+                return tok
+        except Exception as e:
+            sys.exit(f"Não consegui falar com o JurídicoSmart: {e}")
+    return parear()
 
 
 def valor_br(txt):
@@ -179,16 +195,12 @@ def ficha_pje(page, numero):
 
 # ------------------------------------------------------------------ principal
 def main():
-    if "--cadastrar" in sys.argv:
-        return cadastrar()
-    auth = credenciais()
-    for tentativa in range(3):
-        r = requests.get(f"{SERVIDOR}/api/robo/pendentes", auth=auth, timeout=120)
-        if r.status_code != 401:
-            break
-        print("O JurídicoSmart recusou o usuário/senha guardados. Digite de novo (o mesmo login do site):")
-        cadastrar()
-        auth = credenciais()
+    tok = token()
+    r = requests.get(f"{SERVIDOR}/api/robo/pendentes", headers=_hdr(tok), timeout=120)
+    if r.status_code == 401:
+        keyring.delete_password(config.SERVICO_KEYRING, "juridicosmart:token")
+        tok = parear()
+        r = requests.get(f"{SERVIDOR}/api/robo/pendentes", headers=_hdr(tok), timeout=120)
     if not r.ok:
         sys.exit(f"O site respondeu {r.status_code}: {r.text[:200]}")
     pend = r.json()
@@ -203,7 +215,7 @@ def main():
 
     def enviar(n, dados):
         nonlocal ok
-        r = requests.post(f"{SERVIDOR}/api/robo/complemento", json={"numero": n, **dados}, auth=auth, timeout=90)
+        r = requests.post(f"{SERVIDOR}/api/robo/complemento", json={"numero": n, **dados}, headers=_hdr(tok), timeout=90)
         print(f"  {fmt_cnj(n)}: valor {dados.get('valor_causa')} -> {r.status_code} {r.json().get('atualizados', '')}")
         ok += r.ok
 

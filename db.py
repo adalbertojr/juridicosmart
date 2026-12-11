@@ -146,6 +146,12 @@ SCHEMA = [
         texto TEXT,
         link TEXT,
         destinatarios TEXT)""",
+    """CREATE TABLE IF NOT EXISTS robo_tokens (
+        token_hash TEXT PRIMARY KEY,
+        codigo TEXT NOT NULL,
+        aprovado INTEGER DEFAULT 0,
+        dispositivo TEXT,
+        criado_em TEXT)""",
     """CREATE TABLE IF NOT EXISTS prazos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         processo_id INTEGER,
