@@ -246,7 +246,7 @@ def listar_processos():
     for r in rows:
         r["numero_formatado"] = datajud.formatar(r["numero"])
         r["partes_auto"] = _partes_curto(r)
-        est, prox = _estagio_auto(movs.get(r["id"], []), r.get("ultima_movimentacao"))
+        est, prox = _estagio_auto(movs.get(r["id"], []), r.get("ultima_movimentacao"), r.get("polo"))
         r["estagio_auto"], r["proximo_passo_auto"] = est, prox
     return jsonify(rows)
 
@@ -329,12 +329,16 @@ _ESTAGIOS = [
 ]
 
 
-def _estagio_auto(movs, ultima=None):
+_AUTOR = {"Citação": "Aguardar a citação do réu", "Defesa apresentada": "Réplica / aguardar instrução",
+          "Sentença: improcedente": "Avaliar recurso (prazo)", "Sentença: procedente": "Aguardar recurso da parte contrária"}
+
+
+def _estagio_auto(movs, ultima=None, polo=None):
     textos = [f"{m.get('nome') or ''} {m.get('complemento') or ''}" for m in movs] or ([ultima] if ultima else [])
     for t in textos:
         for pad, est, prox in _ESTAGIOS:
             if re.search(pad, t, re.I):
-                return est, prox
+                return est, (_AUTOR.get(est, prox) if polo == "autor" else prox)
     return (ultima or ""), ""
 
 
@@ -1209,7 +1213,7 @@ def listar_silenciados():
     for r in rows:
         r["numero_formatado"] = datajud.formatar(r["numero"])
         r["partes_auto"] = _partes_curto(r)
-        est, prox = _estagio_auto(movs.get(r["id"], []), r.get("ultima_movimentacao"))
+        est, prox = _estagio_auto(movs.get(r["id"], []), r.get("ultima_movimentacao"), r.get("polo"))
         r["estagio_auto"], r["proximo_passo_auto"] = est, prox
     return jsonify(rows)
 
@@ -1292,12 +1296,16 @@ _ESTAGIOS = [
 ]
 
 
-def _estagio_auto(movs, ultima=None):
+_AUTOR = {"Citação": "Aguardar a citação do réu", "Defesa apresentada": "Réplica / aguardar instrução",
+          "Sentença: improcedente": "Avaliar recurso (prazo)", "Sentença: procedente": "Aguardar recurso da parte contrária"}
+
+
+def _estagio_auto(movs, ultima=None, polo=None):
     textos = [f"{m.get('nome') or ''} {m.get('complemento') or ''}" for m in movs] or ([ultima] if ultima else [])
     for t in textos:
         for pad, est, prox in _ESTAGIOS:
             if re.search(pad, t, re.I):
-                return est, prox
+                return est, (_AUTOR.get(est, prox) if polo == "autor" else prox)
     return (ultima or ""), ""
 
 
