@@ -394,14 +394,13 @@ function renderProcessos(){
   const t=($('busca').value||'').toLowerCase().replace(/[.\-]/g,'');
   const l=processos.filter(p=>!t||[p.numero,p.cliente,p.parte_contraria,p.partes_auto,p.classe].join(' ').toLowerCase().replace(/[.\-]/g,'').includes(t));
   if(!l.length){$('l-proc').innerHTML='<div class="vazio">Nenhum processo cadastrado ainda. Clique em “Cadastrar processo”.</div>';return}
-  $('l-proc').innerHTML=`<table><tr><th>Processo</th><th>Partes</th><th>Área</th><th>Estágio atual</th><th>Próximo passo</th><th>Contingência</th><th>Próx. prazo</th></tr>`+
+  $('l-proc').innerHTML=`<table><tr><th>Processo</th><th>Partes</th><th>Área</th><th>Estágio atual</th><th>Próximo passo</th><th>Contingência</th></tr>`+
   l.map(p=>`<tr class="cl" onclick="verProcesso(${p.id})"><td class="mono">${esc(p.numero_formatado)}</td>
    <td><b>${esc(p.partes_auto||p.cliente||'—')}</b></td>
    <td>${areaTag(p.area)}</td>
    <td>${esc(p.estagio||p.estagio_auto||'—')}${p.ultima_movimentacao_data?`<div class="mut">${br(p.ultima_movimentacao_data)}</div>`:''}</td>
    <td>${esc(p.proximo_passo||p.proximo_passo_auto||'—')}</td>
-   <td>${p.contingencia!=null?brl(p.contingencia):`<span class="mut">${p.n_pedidos?'sem risco':'sem pedidos'}</span>`}${(()=>{const e=estadoFicha(p);return e.fim?'':'<div class="mut">⏳ robô</div>'})()}<div class="mut">Provável + possível</div></td>
-   <td class="${classePrazo(p.proximo_prazo)}">${br(p.proximo_prazo)}</td></tr>`).join('')+'</table>';
+   <td>${p.contingencia!=null?brl(p.contingencia):`<span class="mut">${p.n_pedidos?'sem risco':'sem pedidos'}</span>`}${(()=>{const e=estadoFicha(p);return e.fim?'':'<div class="mut">⏳ robô</div>'})()}<div class="mut">Provável + possível</div></td></tr>`).join('')+'</table>';
 }
 async function salvarProcesso(){
   const b=$('p-salvar');b.disabled=true;b.textContent='Buscando no DataJud…';
