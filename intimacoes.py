@@ -244,12 +244,7 @@ def formatar(item, area=None, polo=None):
     trib = item.get("siglaTribunal") or ""
     area = area or ("trabalhista" if trib.startswith("TRT") or trib == "TST" else "civel")
     corpo = _texto_corpo(item.get("texto"))
-    cab = djen._cabecalho(item.get("texto")) or djen._cabecalho_texto(item.get("texto"))
-    partes = [{"papel": p.title(), "nome": n} for p, n in cab
-              if not p.startswith(("ADVOGAD", "PROCURADOR", "RELATOR", "JUIZ"))]
-    if not partes:
-        partes = [{"papel": "Polo ativo" if d.get("polo") == "A" else "Polo passivo", "nome": d.get("nome")}
-                  for d in item.get("destinatarios") or [] if d.get("nome")]
+    partes = djen.partes_com_advogados(item.get("texto"), [item])
     intimados = [d.get("nome") for d in item.get("destinatarios") or [] if d.get("nome")]
     disp = item.get("data_disponibilizacao")
     sug = sugerir(corpo, item.get("tipoDocumento"), area, polo)

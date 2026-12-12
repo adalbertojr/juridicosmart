@@ -93,10 +93,11 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
   </section>
   <section id="s-intimacoes" style="display:none">
     <div class="bar"><h2>Intimações</h2><span class="mut" id="int-st"></span>
-      <select id="int-filtro" style="width:auto" onchange="carregarIntimacoes()"><option value="pendente">A tratar</option><option value="confirmada">Confirmadas</option><option value="descartada">Descartadas</option><option value="todas">Todas</option></select>
+      <select id="int-filtro" style="width:auto" onchange="carregarIntimacoes()"><option value="pendente">A tratar</option><option value="confirmada">Confirmadas</option><option value="descartada">Descartadas</option><option value="silenciada">Processos silenciados</option><option value="todas">Todas</option></select>
       <span class="mut">captura desde <input type="date" id="cap-desde" style="width:auto;padding:3px 6px" onchange="mudarCorte()"></span>
       <button class="btn sec" onclick="buscarDiario(true)">Buscar no Diário agora</button></div>
     <div id="conf-box"></div>
+    <div id="sil-box"></div>
     <div id="l-int"></div>
   </section>
 </main>
@@ -463,7 +464,7 @@ async function carregarIntimacoes(){
   if(st==='pendente')$('b-int').textContent=intimacoes.length;
   $('l-int').innerHTML=intimacoes.length?intimacoes.map(cartaoInt).join(''):'<div class="vazio">Nenhuma intimação nesta lista.</div>';
   intimacoes.filter(i=>i.status==='pendente').forEach(i=>intPrev(i.id));
-  carregarConferencia();
+  carregarConferencia();carregarSilenciados();
 }
 function cartaoInt(i){
   const s=i.sugestao||{};const tipo=tipos.find(t=>t.id===s.tipo_id);const aud=s.audiencia||{};
@@ -474,7 +475,7 @@ function cartaoInt(i){
      ${i.processo_id?`<a href="#" onclick="verProcesso(${i.processo_id});return false">abrir ficha</a>`:'<span class="mut">processo não cadastrado (cadastro automático ao confirmar)</span>'}</div>
    <table style="margin:8px 0;font-size:13px"><tr><th>Órgão</th><td>${esc(i.orgao||'—')}</td><th>Documento</th><td>${esc(i.tipo_documento||'—')}</td></tr>
      <tr><th>Classe</th><td>${esc(i.classe||'—')}</td><th>Disponibilização / publicação</th><td>${br(i.disponibilizacao)} / <b>${br(i.publicacao)}</b></td></tr>
-     <tr><th>Partes</th><td colspan="3">${typeof i.partes==='string'?esc(i.partes):(i.partes||[]).map(p=>`<b>${esc(p.papel)}:</b> ${esc(p.nome)}`).join(' &nbsp;·&nbsp; ')||'—'}${i.cliente?` <span class="tag">cliente: ${esc(i.cliente)}</span>`:''}</td></tr></table>
+     <tr><th>Partes e advogados</th><td colspan="3">${typeof i.partes==='string'?esc(i.partes):(i.partes||[]).map(p=>`<div style="margin:2px 0"><b>${esc(p.papel)}:</b> ${esc(p.nome)}${(p.advogados||[]).length?`<div class="mut" style="margin-left:14px">Adv.: ${p.advogados.map(a=>/70659/.test(a)?`<b style="color:var(--azul2)">${esc(a)}</b>`:esc(a)).join('; ')}</div>`:'<div class="mut" style="margin-left:14px">Adv.: não informado na publicação</div>'}</div>`).join('')||'—'}${i.cliente?` <span class="tag">cliente: ${esc(i.cliente)}</span>`:''}</td></tr></table>
    <details${pend?' open':''}><summary style="cursor:pointer;color:var(--azul2)">Texto da intimação</summary><pre style="font-size:13.5px;line-height:1.55;max-height:340px">${esc(i.texto||'')}</pre>${i.link?`<a href="${esc(i.link)}" target="_blank" rel="noopener">Abrir o documento no tribunal</a>`:''}</details>
    ${pend?`<div class="prev" style="background:#f3f7fd">
      <div><b>Tratamento sugerido:</b> ${esc(s.tipo||'—')} <span class="mut">(${esc(s.motivo||'')} · ${CONF[s.confianca]||''})</span></div>
@@ -495,8 +496,8 @@ function cartaoInt(i){
      </div>
      <label>Observações</label><input id="i-obs-${k}">
      <div id="i-prev-${k}" class="mut" style="margin-top:6px"></div>
-     <div class="acoes"><button class="btn sec peq" onclick="descartarInt('${k}')">Descartar</button><button class="btn" onclick="confirmarInt('${k}')">Confirmar</button></div>
-   </div>`:`<div class="mut">${i.status==='confirmada'?'✔ Confirmada'+(i.prazo_id?' — prazo cadastrado':''):'Descartada'} <a href="#" onclick="reabrirInt('${k}');return false">reabrir</a></div>`}
+     <div class="acoes"><button class="btn sec peq" id="sil-${k}" onclick="silenciarInt('${k}')" title="Não receber mais intimações deste processo">🔕 Não receber mais deste processo</button><button class="btn sec peq" onclick="descartarInt('${k}')">Descartar</button><button class="btn" onclick="confirmarInt('${k}')">Confirmar</button></div>
+   </div>`:(i.status==='silenciada'?`<div class="mut">🔕 Processo silenciado <a href="#" onclick="reativarProc('${esc(i.processo)}');return false">voltar a receber intimações</a></div>`:`<div class="mut">${i.status==='confirmada'?'✔ Confirmada'+(i.prazo_id?' — prazo cadastrado':''):'Descartada'} <a href="#" onclick="reabrirInt('${k}');return false">reabrir</a></div>`)}
   </div>`;
 }
 function intTipo(k){
@@ -533,6 +534,12 @@ async function fichaInt(k){
   }catch(e){if(e.message!=='login')toast(e.message)}
 }
 async function descartarInt(k){await api('/api/intimacoes/'+encodeURIComponent(k)+'/status',{method:'PATCH',body:{status:'descartada'}});carregarIntimacoes()}
+async function silenciarInt(k){const b=$('sil-'+k);
+  if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Clique de novo para confirmar: parar de receber intimações deste processo';b.style.background='#fde8e8';setTimeout(()=>{if(b.isConnected){delete b.dataset.ok;b.textContent='🔕 Não receber mais deste processo';b.style.background=''}},6000);return}
+  await api('/api/intimacoes/'+encodeURIComponent(k)+'/silenciar',{method:'POST',body:{}});carregarIntimacoes();carregarSilenciados()}
+async function reativarProc(n){await api('/api/silenciados/'+encodeURIComponent(n),{method:'DELETE'});carregarIntimacoes();carregarSilenciados()}
+async function carregarSilenciados(){const l=await api('/api/silenciados');
+  $('sil-box').innerHTML=l.length?`<div class="mut" style="margin:6px 0">🔕 Processos silenciados (não geram intimação a tratar): ${l.map(x=>`<span class="tag">${esc(x.numero_formatado)} <a href="#" onclick="reativarProc('${esc(x.numero)}');return false" title="Voltar a receber">✕</a></span>`).join(' ')}</div>`:''}
 async function reabrirInt(k){await api('/api/intimacoes/'+encodeURIComponent(k)+'/status',{method:'PATCH',body:{status:'pendente'}});carregarIntimacoes()}
 /* ---------- conferência Diário x TecnoJuris ---------- */
 async function carregarConferencia(){

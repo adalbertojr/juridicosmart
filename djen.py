@@ -44,8 +44,11 @@ def _cabecalho(h):
 PAPEIS_TXT = ("RECLAMANTE", "RECLAMADO", "RECLAMADA", "AUTOR", "AUTORA", "RÉU", "REU", "RÉ", "REQUERENTE", "REQUERIDO",
               "REQUERIDA", "EXEQUENTE", "EXECUTADO", "EXECUTADA", "RECORRENTE", "RECORRIDO", "RECORRIDA",
               "AGRAVANTE", "AGRAVADO", "AGRAVADA", "EMBARGANTE", "EMBARGADO", "IMPETRANTE", "IMPETRADO",
-              "APELANTE", "APELADO", "APELADA", "TERCEIRO INTERESSADO", "PERITO", "CUSTOS LEGIS")
-RX_PAPEL_TXT = re.compile(r"\b(" + "|".join(sorted(PAPEIS_TXT, key=len, reverse=True)) + r")\s*:\s*")
+              "APELANTE", "APELADO", "APELADA", "TERCEIRO INTERESSADO", "PERITO", "CUSTOS LEGIS",
+              "ADVOGADO(A)", "ADVOGADO", "ADVOGADA", "PROCURADOR(A)", "PROCURADOR", "PROCURADORA",
+              "RELATOR(A)", "RELATORA", "RELATOR", "INTERESSADO", "INTERESSADA")
+RX_PAPEL_TXT = re.compile(r"(?<![A-Za-zÀ-ú])(" + "|".join(re.escape(x) for x in sorted(PAPEIS_TXT, key=len, reverse=True))
+                          + r")\s*:\s*")
 
 
 def _cabecalho_texto(h):
@@ -57,10 +60,81 @@ def _cabecalho_texto(h):
         fim = ms[i + 1].start() if i + 1 < len(ms) else len(t)
         nome = t[m.end():fim]
         nome = re.split(r"\s+(?:INTIMA[ÇC][ÃA]O|NOTIFICA[ÇC][ÃA]O|CITA[ÇC][ÃA]O|EDITAL|Fica\s|Vistos|DESPACHO|DECIS[ÃA]O|SENTEN[ÇC]A|ATA\s|PODER\s+JUDICI)", nome)[0]
+        oab = re.search(r"\(OAB[^)]{3,20}\)", nome)
+        if oab:  # advogado: o nome termina na inscrição da OAB
+            nome = nome[:oab.end()]
+        else:
+            nome = re.split(r"\s+(?:ATO\s+ORDINAT|EXTRATO|AC[ÓO]RD[ÃA]O|CERTID[ÃA]O)", nome)[0]
         nome = re.sub(r"\s+E\s+OUTROS\s*\(\d+\)\s*$", "", nome.strip(), flags=re.I).strip(" .;-")
         if 2 < len(nome) < 150:
             pares.append((m.group(1).upper(), nome))
     return pares
+
+
+def _papel_adv(papel):
+    return papel.startswith(("ADVOGAD", "PROCURADOR"))
+
+
+def _adv_djen(a):
+    adv = a.get("advogado") or {}
+    if not adv.get("nome"):
+        return None
+    num = re.sub(r"\D", "", str(adv.get("numero_oab", "")))
+    uf = re.sub(r"[^A-Z]", "", str(adv.get("uf_oab", "")).upper())[:2]
+    return f"{adv['nome']} (OAB {uf}{num.zfill(6)})" if num else adv["nome"]
+
+
+def _norm(n):
+    return re.sub(r"\W+", " ", (n or "").upper()).strip()
+
+
+def partes_com_advogados(texto, raws=()):
+    """Partes da publicação, cada uma com os advogados vinculados a ela.
+    1º o cabeçalho (o advogado vem logo abaixo da parte que representa);
+    2º o Diário: cada comunicação traz o destinatário e os advogados dele."""
+    pares = _cabecalho(texto) or _cabecalho_texto(texto)
+    partes = []
+    for papel, nome in pares:
+        if _papel_adv(papel):
+            if partes:
+                if _chave_adv(nome) not in {_chave_adv(x) for x in partes[-1]["advogados"]}:
+                    partes[-1]["advogados"].append(nome)
+        elif papel.startswith(("RELATOR", "JUIZ", "MAGISTRAD")):
+            continue
+        else:
+            partes.append({"papel": papel.title(), "nome": nome, "advogados": []})
+    for raw in raws or ():
+        partes = mesclar_partes(partes, _partes_raw(raw))
+    return partes
+
+
+def _partes_raw(raw):
+    advs = [x for x in (_adv_djen(a) for a in raw.get("destinatarioadvogados") or []) if x]
+    out = []
+    for d in raw.get("destinatarios") or []:
+        if d.get("nome"):
+            out.append({"papel": "Polo ativo" if d.get("polo") == "A" else "Polo passivo" if d.get("polo") == "P" else "Parte",
+                        "nome": d["nome"].strip(), "advogados": list(advs) if len(raw.get("destinatarios") or []) == 1 else []})
+    return out
+
+
+def mesclar_partes(base, novas):
+    """Junta partes de outra comunicação da mesma intimação, sem duplicar parte nem advogado."""
+    base = [dict(p, advogados=list(p.get("advogados") or [])) for p in (base or []) if isinstance(p, dict)]
+    for n in novas or []:
+        alvo = next((p for p in base if _norm(p["nome"]) == _norm(n["nome"]) or
+                     (_norm(n["nome"]) and _norm(p["nome"]).startswith(_norm(n["nome"])))), None)
+        if not alvo:
+            alvo = {"papel": n["papel"], "nome": n["nome"], "advogados": []}
+            if alvo["papel"] in ("Polo ativo", "Polo passivo"):  # usa o rótulo do cabeçalho, se houver
+                lado = "ativo" if alvo["papel"] == "Polo ativo" else "passivo"
+                rot = next((p["papel"] for p in base if _polo(p["papel"].upper()) == lado), None)
+                alvo["papel"] = rot or alvo["papel"]
+            base.append(alvo)
+        for a in n.get("advogados") or []:
+            if _chave_adv(a) not in {_chave_adv(x) for x in alvo["advogados"]}:
+                alvo["advogados"].append(a)
+    return base
 
 
 def _polo(papel):

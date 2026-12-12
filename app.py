@@ -784,8 +784,13 @@ def _sugestao(item):
     return sug
 
 
+def _silenciados():
+    return {r["numero"] for r in db.q("SELECT numero FROM silenciados")}
+
+
 def _salvar_intimacoes_djen(itens):
     tipos = {t["nome"]: t for t in db.q("SELECT * FROM tipos_ato")}
+    mudos = _silenciados()
     existentes = set()
     novas = 0
     for raw in itens:
@@ -800,8 +805,18 @@ def _salvar_intimacoes_djen(itens):
         if raw.get("id"):
             db.q("INSERT OR IGNORE INTO djen_ids (comunicacao_id, intimacao_id, processo, disponibilizacao) VALUES (?, ?, ?, ?)",
                  str(raw["id"]), f["id"], f["processo"], f["disponibilizacao"])
-        if f["id"] in existentes or db.one("SELECT id FROM intimacoes WHERE id = ?", f["id"]):
+        velha = db.one("SELECT dados FROM intimacoes WHERE id = ?", f["id"])
+        if velha:  # mesma intimação dirigida a outra parte: junta partes e advogados
             existentes.add(f["id"])
+            try:
+                v = json.loads(velha["dados"])
+                if isinstance(v.get("partes"), list):
+                    novas_p = djen.mesclar_partes(v["partes"], f["partes"])
+                    if novas_p != v["partes"]:
+                        v["partes"] = novas_p
+                        db.q("UPDATE intimacoes SET dados = ? WHERE id = ?", json.dumps(v, ensure_ascii=False), f["id"])
+            except (TypeError, ValueError):
+                pass
             continue
         existentes.add(f["id"])
         t = tipos.get(f["sugestao"]["tipo"])
@@ -812,8 +827,8 @@ def _salvar_intimacoes_djen(itens):
             f["sugestao"]["endereco"] = (o or {}).get("endereco")
         f["processo_id"] = (proc or {}).get("id")
         db.q("INSERT OR IGNORE INTO intimacoes (id, dados, status, criado_em, processo, disponibilizacao) "
-             "VALUES (?, ?, 'pendente', ?, ?, ?)", f["id"], json.dumps(f, ensure_ascii=False), agora(),
-             f["processo"], f["disponibilizacao"])
+             "VALUES (?, ?, ?, ?, ?, ?)", f["id"], json.dumps(f, ensure_ascii=False),
+             "silenciada" if f["processo"] in mudos else "pendente", agora(), f["processo"], f["disponibilizacao"])
         novas += 1
     return novas
 
@@ -832,7 +847,7 @@ def receber_intimacoes_djen():
 def listar_intimacoes():
     status = request.args.get("status", "pendente")
     desde = config("captura_desde")
-    rows = db.q("SELECT id, dados, status, prazo_id FROM intimacoes WHERE status = ? AND disponibilizacao >= ? "
+    rows = db.q("SELECT id, dados, status, prazo_id FROM intimacoes WHERE status = ? AND (disponibilizacao >= ? OR id LIKE 'tj-%') "
                 "ORDER BY disponibilizacao DESC, criado_em DESC", status, desde) if status != "todas" else db.q("SELECT id, dados, status, prazo_id FROM intimacoes "
                                                         "WHERE status != 'apagada' ORDER BY disponibilizacao DESC, criado_em DESC LIMIT 300")
     procs = {p["numero"]: p for p in db.q("SELECT p.id, p.numero, p.polo, c.nome AS cliente FROM processos p "
@@ -935,9 +950,41 @@ def confirmar_intimacao(iid):
 @login_requerido()
 def status_intimacao(iid):
     st = (request.json or {}).get("status", "pendente")
-    if st not in ("pendente", "descartada", "confirmada", "apagada"):
+    if st not in ("pendente", "descartada", "confirmada", "apagada", "silenciada"):
         return erro("Status inválido.")
     db.q("UPDATE intimacoes SET status = ? WHERE id = ?", st, iid)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/intimacoes/<iid>/silenciar", methods=["POST"])
+@login_requerido()
+def silenciar_processo(iid):
+    """Não receber mais intimações deste processo (as que chegarem ficam guardadas como 'silenciada')."""
+    row = db.one("SELECT processo FROM intimacoes WHERE id = ?", iid)
+    numero = re.sub(r"\D", "", (row or {}).get("processo") or "")
+    if len(numero) != 20:
+        return erro("Intimação sem número de processo.")
+    db.q("INSERT OR REPLACE INTO silenciados (numero, criado_em, motivo) VALUES (?, ?, ?)", numero, agora(),
+         (request.json or {}).get("motivo"))
+    db.q("UPDATE intimacoes SET status = 'silenciada' WHERE processo = ? AND status = 'pendente'", numero)
+    return jsonify({"ok": True, "numero": numero})
+
+
+@app.route("/api/silenciados")
+@login_requerido()
+def listar_silenciados():
+    rows = db.q("SELECT * FROM silenciados ORDER BY criado_em DESC")
+    for r in rows:
+        r["numero_formatado"] = datajud.formatar(r["numero"])
+    return jsonify(rows)
+
+
+@app.route("/api/silenciados/<numero>", methods=["DELETE"])
+@login_requerido()
+def reativar_processo(numero):
+    numero = re.sub(r"\D", "", numero)
+    db.q("DELETE FROM silenciados WHERE numero = ?", numero)
+    db.q("UPDATE intimacoes SET status = 'pendente' WHERE processo = ? AND status = 'silenciada'", numero)
     return jsonify({"ok": True})
 
 
@@ -985,7 +1032,10 @@ def conferencia():
     chave_dj = {(x["processo"], x["disponibilizacao"]) for x in dj}
     casados_dj = set()
     ambos, so_tj = 0, []
+    mudos = _silenciados()
     for t in tj:
+        if t["processo"] in mudos:
+            continue
         if t["comunicacao_id"] and t["comunicacao_id"] in ids_dj:
             ambos += 1; casados_dj.add(t["comunicacao_id"]); continue
         if (t["processo"], t["disponibilizacao"]) in chave_dj:
@@ -999,6 +1049,8 @@ def conferencia():
     chave_tj = {(t["processo"], t["disponibilizacao"]) for t in tj}
     so_dj, vistos = [], set()
     for x in dj:
+        if x["processo"] in mudos:
+            continue
         if x["comunicacao_id"] in casados_dj or (x["processo"], x["disponibilizacao"]) in chave_tj:
             continue
         if x["intimacao_id"] in vistos:
@@ -1027,9 +1079,10 @@ def importar_tj(chave):
     item = {"id": chave, "processo": t["processo"], "numero_formatado": datajud.formatar(t["processo"]),
             "tribunal": datajud.info_numero(t["processo"])["tribunal"] if len(t["processo"] or "") == 20 else "",
             "area": area, "orgao": t["orgao"], "classe": "", "tipo_documento": t["tipo"], "disponibilizacao": t["disponibilizacao"],
-            "publicacao": pub, "partes": [], "intimados": [], "texto": t["conteudo"], "link": None, "fonte": f"TecnoJuris ({t['diario'] or ''})"}
+            "publicacao": pub, "partes": djen.partes_com_advogados(t["conteudo"]), "intimados": [],
+            "texto": intim._texto_corpo(t["conteudo"]) or t["conteudo"], "link": None, "fonte": f"TecnoJuris ({t['diario'] or ''})"}
     item["sugestao"] = _sugestao(item)
-    db.q("INSERT OR IGNORE INTO intimacoes (id, dados, status, criado_em, processo, disponibilizacao) VALUES (?, ?, 'pendente', ?, ?, ?)",
+    db.q("INSERT OR REPLACE INTO intimacoes (id, dados, status, criado_em, processo, disponibilizacao) VALUES (?, ?, 'pendente', ?, ?, ?)",
          chave, json.dumps(item, ensure_ascii=False), agora(), t["processo"], t["disponibilizacao"])
     db.q("UPDATE tj_publicacoes SET importada = 1 WHERE chave = ?", chave)
     return jsonify({"ok": True})

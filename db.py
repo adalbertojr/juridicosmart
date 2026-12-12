@@ -201,6 +201,7 @@ SCHEMA = [
         editado INTEGER DEFAULT 0,
         criado_em TEXT,
         atualizado_em TEXT)""",
+    """CREATE TABLE IF NOT EXISTS silenciados (numero TEXT PRIMARY KEY, criado_em TEXT, motivo TEXT)""",
     """CREATE TABLE IF NOT EXISTS robo_tokens (
         token_hash TEXT PRIMARY KEY,
         codigo TEXT NOT NULL,
