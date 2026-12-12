@@ -738,6 +738,9 @@ def notas_prazo(zid):
     for c in ("resumo", "providencias", "peticao_url", "orientacao"):
         if c in d:
             sets.append(f"{c} = ?"); args.append((d[c] or "").strip() or None)
+    if d.get("protocolo") in ("solicitado", "protocolado", "cancelado"):
+        st = None if d["protocolo"] == "cancelado" else d["protocolo"]
+        sets += ["protocolo_status = ?", "protocolo_em = ?"]; args += [st, agora() if st else None]
     if not sets:
         return erro("Nada para gravar.")
     db.q(f"UPDATE prazos SET {', '.join(sets)}, atualizado_em = ? WHERE id = ?", *args, agora(), zid)

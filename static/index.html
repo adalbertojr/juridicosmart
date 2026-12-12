@@ -568,13 +568,18 @@ function agDetalhe(z){
       <input id="ag-pet-${z.id}" value="${esc(z.peticao_url||'')}" placeholder="Link da minuta (Docs, Drive…)" style="margin-top:4px"></div>
    </div>
    <div class="ag-det-g">
-    <div><h4>Sua orientação</h4><textarea id="ag-ori-${z.id}" rows="2" placeholder="Como quer que eu conduza: tese, tom, o que pedir, o que evitar…">${esc(z.orientacao||'')}</textarea></div>
-    <div><h4>Cópia do processo e ficha</h4>${agCopia(z)}<div style="margin-top:4px">${z.processo_id?`<a href="#" onclick="verProcesso(${z.processo_id});return false">📋 Abrir a ficha do processo</a>`:'<span class="mut">Sem ficha (prazo sem processo).</span>'}</div></div>
+    <div><h4>Sua orientação</h4><textarea id="ag-ori-${z.id}" rows="2" placeholder="Como quer que eu conduza: tese, tom, o que pedir, o que evitar… (Enter grava; Shift+Enter pula linha)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();agSalvarNotas(${z.id})}" onblur="agSalvarNotas(${z.id},true)">${esc(z.orientacao||'')}</textarea></div>
+    <div style="display:flex;gap:12px;align-items:flex-start"><div style="flex:1"><h4>Cópia do processo e ficha</h4>${agCopia(z)}<div style="margin-top:4px">${z.processo_id?`<a href="#" onclick="verProcesso(${z.processo_id});return false">📋 Abrir a ficha do processo</a>`:'<span class="mut">Sem ficha (prazo sem processo).</span>'}</div></div>
+      <div style="text-align:center;padding-top:18px">${z.protocolo_status==='protocolado'?`<div class="ag-e pint" style="background:#e3f4ea;color:#1c6b3c">✅ Protocolado<br><small>${quando(z.protocolo_em)}</small></div>`:z.protocolo_status==='solicitado'?`<div class="ag-e" style="background:#fff4d6;color:#8a5a00">⏳ Protocolo pedido<br><small>${quando(z.protocolo_em)}</small></div><a href="#" style="font-size:12px" onclick="agProtocolo(${z.id},'cancelado');return false">cancelar</a>`:`<button class="btn" onclick="agProtocolo(${z.id},'solicitado')" ${z.peticao_url?'':'title="Primeiro a minuta"'}>Protocolar</button>`}</div></div>
    </div>
    <h4>O que foi feito</h4><textarea id="ag-prov-${z.id}" rows="2" placeholder="Providências tomadas, protocolos, contatos com o cliente">${esc(z.providencias||'')}</textarea>
    <div style="text-align:right;margin-top:6px"><button class="btn peq" onclick="agSalvarNotas(${z.id})">Salvar anotações</button></div>
   </div>`}
-async function agSalvarNotas(id){try{await api('/api/prazos/'+id+'/notas',{method:'PATCH',body:{resumo:$('ag-res-'+id).value,orientacao:$('ag-ori-'+id).value,providencias:$('ag-prov-'+id).value,peticao_url:$('ag-pet-'+id).value}});toast('Anotações salvas.');carregarAgenda()}catch(e){if(e.message!=='login')toast(e.message)}}
+async function agProtocolo(id,st){
+  if(st==='solicitado'&&!($('ag-pet-'+id).value||'').trim()){toast('Ainda não há minuta para protocolar.');return}
+  try{await agSalvarNotas(id,true);await api('/api/prazos/'+id+'/notas',{method:'PATCH',body:{protocolo:st}});
+    toast(st==='solicitado'?'Protocolo pedido: me chame no chat ("protocolar") e eu protocolo no tribunal.':'Pedido de protocolo cancelado.');carregarAgenda()}catch(e){if(e.message!=='login')toast(e.message)}}
+async function agSalvarNotas(id,quieto){try{await api('/api/prazos/'+id+'/notas',{method:'PATCH',body:{resumo:$('ag-res-'+id).value,orientacao:$('ag-ori-'+id).value,providencias:$('ag-prov-'+id).value,peticao_url:$('ag-pet-'+id).value}});if(!quieto){toast('Anotações salvas.');carregarAgenda()}else{const z=agPrazos.find(x=>x.id===id);if(z){z.orientacao=$('ag-ori-'+id).value;z.resumo=$('ag-res-'+id).value;z.providencias=$('ag-prov-'+id).value;z.peticao_url=$('ag-pet-'+id).value}}}catch(e){if(e.message!=='login')toast(e.message)}}
 function desenharLista(ev,hoje){
   const ab=ev.filter(e=>e.c!=='feito'&&(e.d>=hoje||e.c!=='aud'));
   const grupos={};ab.forEach(e=>(grupos[e.d]=grupos[e.d]||[]).push(e));

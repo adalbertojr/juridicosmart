@@ -229,7 +229,8 @@ SCHEMA = [
 
 # colunas acrescentadas depois da criação (bancos antigos recebem via ALTER TABLE)
 MIGRACOES_PRAZOS = ["tipo_id", "instancia", "hora", "endereco", "link_audiencia", "evento",
-                    "resumo", "providencias", "peticao_url", "orientacao"]  # entendimento, o que foi feito, minuta
+                    "resumo", "providencias", "peticao_url", "orientacao",
+                    "protocolo_status", "protocolo_em"]  # entendimento, o que foi feito, minuta
 MIGRACOES_INTIM = ["processo", "disponibilizacao", "prazo_id"]
 MIGRACOES = [("processos", c) for c in
              ("polo_ativo", "polo_passivo", "outros_participantes", "advogados", "djen_atualizado_em",
