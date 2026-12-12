@@ -37,6 +37,22 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .portal-on{color:#c0392b!important;border-color:#c0392b!important;background:#fdecec!important;font-weight:600}
 .trat input,.trat select{padding-top:5px;padding-bottom:5px}.trat .rodape{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .ficha{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 16px;background:var(--claro);border-radius:8px;padding:12px 14px;margin:10px 0}
+.ag-wrap{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;align-items:start}
+@media(max-width:900px){.ag-wrap{grid-template-columns:1fr}}
+.ag-g{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--borda);border-radius:8px;overflow:hidden;background:#fff}
+.ag-h{background:var(--claro);font-size:11px;font-weight:600;color:var(--cinza);text-transform:uppercase;padding:5px 6px;text-align:center}
+.ag-d{min-height:92px;border-top:1px solid var(--borda);border-left:1px solid var(--borda);padding:3px 4px;font-size:11.5px;cursor:pointer}
+.ag-d:nth-child(7n+1){border-left:none}.ag-d.fora{background:#fafbfc;color:#b5bcc7}.ag-d.fds{background:#f7f8fa}.ag-d.rec{background:repeating-linear-gradient(45deg,#fff,#fff 6px,#f6f1e7 6px,#f6f1e7 12px)}
+.ag-d.hoje .ag-n{background:var(--azul2);color:#fff;border-radius:10px;padding:0 6px}
+.ag-n{font-weight:600;font-size:12px;display:inline-block;margin-bottom:2px}
+.ag-e{display:block;border-radius:4px;padding:1px 4px;margin:1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.ag-e.pint,.ag-k.pint{background:#e3edfb;color:#1d4f91}.ag-e.fat,.ag-k.fat{background:#fde8e8;color:#a32020}.ag-e.aud,.ag-k.aud{background:#e3f4ea;color:#1c6b3c}.ag-e.feito,.ag-k.feito{background:#eef0f3;color:#8a929e;text-decoration:line-through}
+.ag-k{border-radius:4px;padding:1px 6px;margin-right:2px}
+.ag-l{background:#fff;border:1px solid var(--borda);border-radius:8px;padding:8px 10px;font-size:13px}
+.ag-l h3{font-size:13px;margin:8px 0 4px;color:var(--cinza);text-transform:uppercase;letter-spacing:.3px}.ag-l h3:first-child{margin-top:0}
+.ag-i{padding:5px 0;border-bottom:1px solid #eef0f3;cursor:pointer}.ag-i:last-child{border-bottom:none}
+.fc{background:var(--claro);border-radius:8px;padding:8px 12px;margin:6px 0 4px;font-size:13px;line-height:1.45}
+.fc-l{margin:1px 0}.fc-t{margin:4px 0;font-size:13px}.fc-t th{width:110px;padding:3px 8px 3px 0;font-size:11px;background:none;vertical-align:top}.fc-t td{padding:3px 0}
 .ficha div b{display:block;font-size:11px;color:var(--cinza);font-weight:600;text-transform:uppercase}
 .aviso{background:#fff7e6;border:1px solid #f1d39b;border-radius:6px;padding:8px 10px;margin:8px 0;font-size:13px}
 .vazio{padding:28px;text-align:center;color:var(--cinza);background:#fff;border:1px dashed var(--borda);border-radius:8px}
@@ -63,8 +79,9 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 <header>
   <h1>JurídicoSmart</h1>
   <nav>
+    <button data-aba="agenda" class="on" onclick="aba('agenda')">Agenda <span class="bdg" id="b-ag">0</span></button>
     <button data-aba="capturar" onclick="aba('capturar')">Capturar</button>
-    <button data-aba="prazos" class="on" onclick="aba('prazos')">Prazos <span class="bdg" id="b-prazos">0</span></button>
+    <button data-aba="prazos" onclick="aba('prazos')">Prazos <span class="bdg" id="b-prazos">0</span></button>
     <button data-aba="processos" onclick="aba('processos')">Processos <span class="bdg" id="b-proc">0</span></button>
     <button data-aba="intimacoes" onclick="aba('intimacoes')">Intimações <span class="bdg" id="b-int">0</span></button>
   </nav>
@@ -86,7 +103,14 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
     </div>
     <div id="cap-res"></div>
   </section>
-  <section id="s-prazos">
+  <section id="s-agenda">
+    <div class="bar"><h2 id="ag-mes">Agenda</h2>
+      <button class="btn sec peq" onclick="agMover(-1)">‹</button><button class="btn sec peq" onclick="agHoje()">Hoje</button><button class="btn sec peq" onclick="agMover(1)">›</button>
+      <span class="mut" style="font-size:12px"><span class="ag-k pint">interno</span> <span class="ag-k fat">fatal</span> <span class="ag-k aud">audiência</span> <span class="ag-k feito">cumprido</span></span>
+      <span style="flex:1"></span><button class="btn peq" onclick="novoPrazo()">+ Novo prazo</button></div>
+    <div class="ag-wrap"><div id="ag-cal"></div><div id="ag-lista"></div></div>
+  </section>
+  <section id="s-prazos" style="display:none">
     <div class="bar"><h2>Prazos em aberto</h2>
       <select id="fstatus" style="width:auto" onchange="carregarPrazos()"><option value="aberto">Em aberto</option><option value="cumprido">Cumpridos</option><option value="descartado">Descartados</option><option value="todos">Todos</option></select>
       <button class="btn" onclick="novoPrazo()">+ Novo prazo</button></div>
@@ -244,7 +268,8 @@ async function iniciar(){
 }
 function aba(a){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.aba===a));
-  ['capturar','prazos','processos','intimacoes'].forEach(s=>$('s-'+s).style.display=s===a?'':'none');
+  ['agenda','capturar','prazos','processos','intimacoes'].forEach(s=>$('s-'+s).style.display=s===a?'':'none');
+  if(a==='agenda')carregarAgenda();
   if(a==='capturar')statusVigia();
 }
 
@@ -369,32 +394,37 @@ async function verProcesso(id,aviso){
   c.innerHTML=`<div class="bar"><h2 class="mono">${esc(p.numero_formatado)}</h2>${areaTag(p.area)}
     <button class="btn sec peq" onclick="atualizarDJ(${p.id})">Atualizar ficha</button><button class="btn sec peq" onclick="fechar('m-ficha')">Fechar</button></div>
    ${aviso?`<div class="aviso">${esc(aviso)}</div>`:''}
-   <div class="ficha">
-    <div><b>Tribunal / grau</b>${esc(p.tribunal||'—')} · ${esc(p.grau||'—')}</div><div><b>Sistema</b>${esc(p.sistema||'—')}</div><div><b>Ajuizamento</b>${br(p.data_ajuizamento)}</div>
-    <div><b>Classe</b>${esc(p.classe||'—')}</div><div style="grid-column:span 2"><b>Órgão</b>${esc(p.orgao||'—')}</div>
-    <div style="grid-column:span 3"><b>Assuntos</b>${esc(p.assuntos||'—')}</div>
-    <div style="grid-column:span 3"><b>Polo ativo</b>${esc(p.polo_ativo||'—')}</div>
-    <div style="grid-column:span 3"><b>Polo passivo</b>${esc(p.polo_passivo||'—')}</div>
-    ${p.outros_participantes?`<div style="grid-column:span 3"><b>Outros participantes</b>${esc(p.outros_participantes)}</div>`:''}
-    <div style="grid-column:span 3"><b>Advogados</b>${esc(p.advogados||'—')}</div>
-    <div><b>Atualizado no DataJud</b>${quando(p.datajud_atualizado_em)}</div><div><b>Atualizado no DJEN</b>${quando(p.djen_atualizado_em)}</div>
+   <div class="fc">
+    <div class="fc-l">${[esc(p.tribunal||''),esc(p.grau||''),esc(p.sistema||''),esc(p.classe||''),esc(p.orgao||''),p.data_ajuizamento?'ajuizado em '+br(p.data_ajuizamento):''].filter(Boolean).join(' · ')||'—'}</div>
+    ${p.assuntos?`<div class="fc-l mut">${esc(p.assuntos)}</div>`:''}
+    <table class="fc-t">
+     <tr><th>Polo ativo</th><td>${esc(p.polo_ativo||'—')}</td></tr>
+     <tr><th>Polo passivo</th><td>${esc(p.polo_passivo||'—')}</td></tr>
+     ${p.outros_participantes?`<tr><th>Outros</th><td>${esc(p.outros_participantes)}</td></tr>`:''}
+     <tr><th>Advogados</th><td>${esc(p.advogados||'—').replace(/(\S[^;]*70659[^;]*)/,'<b style="color:var(--azul2)">$1</b>')}</td></tr>
+    </table>
+    <div class="fc-l mut" style="font-size:11.5px">Atualizado: DataJud ${quando(p.datajud_atualizado_em)} · Diário ${quando(p.djen_atualizado_em)}</div>
    </div>
-   <div class="grid3">
-    <div><label>Cliente</label><input id="e-cli" list="dl-cli" value="${esc(p.cliente||'')}"></div>
-    <div><label>Cliente é</label><select id="e-polo"><option value="">—</option><option value="reu"${p.polo==='reu'?' selected':''}>Réu / reclamada</option><option value="autor"${p.polo==='autor'?' selected':''}>Autor / reclamante</option></select></div>
-    <div><label>Área</label><select id="e-area"><option value="trabalhista"${p.area==='trabalhista'?' selected':''}>Trabalhista</option><option value="civel"${p.area==='civel'?' selected':''}>Cível</option></select></div>
-    <div><label>Parte contrária</label><input id="e-contra" value="${esc(p.parte_contraria||'')}"></div>
-    <div><label>Valor da causa (R$)${p.valor_causa_fonte?` <span class="mut">· ${esc(p.valor_causa_fonte)}</span>`:''}</label><input id="e-valor" value="${p.valor_causa!=null?String(p.valor_causa).replace('.',','):''}"></div>
-    <div><label>Situação</label><select id="e-sit">${['ativo','arquivado','encerrado'].map(s=>`<option${p.situacao===s?' selected':''}>${s}</option>`).join('')}</select></div>
+   <div class="trat" style="background:none;padding:0;margin:0">
+    <div class="linha">
+     <div style="flex:1 1 140px"><label>Cliente</label><input id="e-cli" list="dl-cli" value="${esc(p.cliente||'')}"></div>
+     <div style="flex:0 0 100px"><label>Cliente é</label><select id="e-polo"><option value="">—</option><option value="reu"${p.polo==='reu'?' selected':''}>Réu</option><option value="autor"${p.polo==='autor'?' selected':''}>Autor</option></select></div>
+     <div style="flex:1 1 140px"><label>Parte contrária</label><input id="e-contra" value="${esc(p.parte_contraria||'')}"></div>
+     <div style="flex:0 0 120px"><label title="${esc(p.valor_causa_fonte||'')}">Valor da causa (R$)</label><input id="e-valor" value="${p.valor_causa!=null?String(p.valor_causa).replace('.',','):''}"></div>
+     <div style="flex:0 0 115px"><label>Área</label><select id="e-area"><option value="trabalhista"${p.area==='trabalhista'?' selected':''}>Trabalhista</option><option value="civel"${p.area==='civel'?' selected':''}>Cível</option></select></div>
+     <div style="flex:0 0 110px"><label>Situação</label><select id="e-sit">${['ativo','arquivado','encerrado'].map(s=>`<option${p.situacao===s?' selected':''}>${s}</option>`).join('')}</select></div>
+    </div>
+    <div class="linha" style="align-items:flex-end">
+     <div style="flex:1 1 300px"><label>Observações</label><input id="e-obs" value="${esc(p.observacoes||'')}"></div>
+     <div style="padding-bottom:1px;display:flex;gap:6px"><button class="btn perigo peq" onclick="apagarProcesso(${p.id})">Excluir</button><button class="btn peq" onclick="salvarFicha(${p.id})">Salvar alterações</button></div>
+    </div>
    </div>
-   <label>Observações</label><textarea id="e-obs" rows="2">${esc(p.observacoes||'')}</textarea>
-   <div class="acoes"><button class="btn perigo peq" onclick="apagarProcesso(${p.id})">Excluir processo</button><span style="flex:1"></span><button class="btn" onclick="salvarFicha(${p.id})">Salvar alterações</button></div>
-   <div id="ped-box" style="margin-top:18px"></div>
-   <div class="bar" style="margin-top:18px"><h2>Prazos</h2><button class="btn peq" onclick="novoPrazo(${p.id})">+ Novo prazo</button></div>
+   <div id="ped-box" style="margin-top:12px"></div>
+   <div class="bar" style="margin-top:12px"><h2>Prazos</h2><button class="btn peq" onclick="novoPrazo(${p.id})">+ Novo prazo</button></div>
    ${p.prazos.length?tabPrazos(p.prazos,false):'<div class="mut">Nenhum prazo.</div>'}
-   <div class="bar" style="margin-top:18px"><h2>Publicações no Diário (${p.publicacoes.length})</h2></div>
+   <div class="bar" style="margin-top:12px"><h2>Publicações no Diário (${p.publicacoes.length})</h2></div>
    ${p.publicacoes.length?p.publicacoes.map(u=>`<details class="int" style="padding:8px 12px"><summary><b>${br(u.data)}</b> · ${esc(u.tipo||'')} <span class="mut">${esc(u.orgao||'')}</span></summary><pre>${esc(u.texto)}</pre>${u.link?`<a href="${esc(u.link)}" target="_blank" rel="noopener">Abrir documento no tribunal</a>`:''}</details>`).join(''):'<div class="mut">Sem publicações no DJEN.</div>'}
-   <div class="bar" style="margin-top:18px"><h2>Movimentações (${p.movimentos.length})</h2></div>
+   <div class="bar" style="margin-top:12px"><h2>Movimentações (${p.movimentos.length})</h2></div>
    ${p.movimentos.length?`<table><tr><th>Data</th><th>Grau</th><th>Movimentação</th></tr>${p.movimentos.map(m=>`<tr><td>${br(m.data_hora)}</td><td>${esc(m.grau||'')}</td><td>${esc(m.nome)}${m.complemento?`<div class="mut">${esc(m.complemento)}</div>`:''}</td></tr>`).join('')}</table>`:'<div class="mut">Sem movimentações do DataJud.</div>'}`;
   abrir('m-ficha');
   carregarPedidos(p.id);
@@ -462,8 +492,47 @@ function tipoEscolhido(px){
   return t;
 }
 
+
+/* ---------- agenda ---------- */
+let agRef=new Date(),agPrazos=[];
+const ISO=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const emRecesso=d=>(d.getMonth()===11&&d.getDate()>=20)||(d.getMonth()===0&&d.getDate()<=20);
+function agMover(n){agRef=new Date(agRef.getFullYear(),agRef.getMonth()+n,1);desenharAgenda()}
+function agHoje(){agRef=new Date();desenharAgenda()}
+async function carregarAgenda(){try{agPrazos=await api('/api/prazos?status=todos')}catch(e){return}desenharAgenda()}
+function agEventos(){
+  const ev=[];
+  for(const z of agPrazos){if(z.status==='descartado')continue;
+    const feito=z.status==='cumprido',quem=z.cliente||z.numero_formatado||'sem processo';
+    const tipo=tipos.find(t=>t.id===z.tipo_id);
+    if(tipo&&tipo.audiencia||z.evento){ev.push({d:(z.evento||z.vencimento).slice(0,10),c:feito?'feito':'aud',t:(z.hora?z.hora.slice(0,5)+' ':'')+z.descricao,q:quem,z});continue}
+    if(!z.dias)continue; // ciência sem prazo não entra na agenda
+    ev.push({d:z.prazo_interno.slice(0,10),c:feito?'feito':'pint',t:z.descricao,q:quem,z});
+    if(z.vencimento&&z.vencimento!==z.prazo_interno)ev.push({d:z.vencimento.slice(0,10),c:feito?'feito':'fat',t:'FATAL: '+z.descricao,q:quem,z});
+  }
+  return ev.sort((a,b)=>(a.d+a.t).localeCompare(b.d+b.t));
+}
+function agClique(id,pid){editarPrazo(id)}
+function desenharAgenda(){
+  const ev=agEventos(),por={};ev.forEach(e=>(por[e.d]=por[e.d]||[]).push(e));
+  const y=agRef.getFullYear(),m=agRef.getMonth(),hoje=ISO(new Date());
+  $('ag-mes').textContent=new Date(y,m,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./,c=>c.toUpperCase());
+  const ini=new Date(y,m,1);ini.setDate(1-ini.getDay());
+  let h=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(d=>`<div class="ag-h">${d}</div>`).join('');
+  for(let i=0;i<42;i++){const d=new Date(ini);d.setDate(ini.getDate()+i);const k=ISO(d);
+    if(i>=35&&d.getMonth()!==m)break;
+    const cls=['ag-d',d.getMonth()!==m?'fora':'',[0,6].includes(d.getDay())?'fds':'',emRecesso(d)?'rec':'',k===hoje?'hoje':''].join(' ');
+    h+=`<div class="${cls}" onclick="if(event.target===this||event.target.classList.contains('ag-n'))novoPrazo()" title="${emRecesso(d)?'Recesso forense':''}"><span class="ag-n">${d.getDate()}</span>${(por[k]||[]).map(e=>`<span class="ag-e ${e.c}" title="${esc(e.t+' — '+e.q)}" onclick="event.stopPropagation();agClique(${e.z.id})">${esc(e.t)} · ${esc(e.q)}</span>`).join('')}</div>`}
+  $('ag-cal').innerHTML=`<div class="ag-g">${h}</div>`;
+  // lista lateral: atrasados, hoje, próximos 15 dias
+  const ab=ev.filter(e=>e.c!=='feito'),lim=ISO(new Date(Date.now()+15*864e5));
+  const atras=ab.filter(e=>e.d<hoje&&e.c!=='aud'),dHoje=ab.filter(e=>e.d===hoje),prox=ab.filter(e=>e.d>hoje&&e.d<=lim);
+  const li=l=>l.length?l.map(e=>`<div class="ag-i" onclick="agClique(${e.z.id})"><span class="ag-e ${e.c}" style="display:inline-block">${br(e.d).slice(0,5)}</span> <b>${esc(e.t)}</b><div class="mut">${esc(e.q)}${e.z.numero_formatado&&e.q!==e.z.numero_formatado?' · '+esc(e.z.numero_formatado):''}</div></div>`).join(''):'<div class="mut">Nada.</div>';
+  $('ag-lista').innerHTML=`<div class="ag-l">${atras.length?`<h3 style="color:#a32020">⚠ Atrasados (${atras.length})</h3>${li(atras)}`:''}<h3>Hoje</h3>${li(dHoje)}<h3>Próximos 15 dias</h3>${li(prox)}</div>`;
+  $('b-ag').textContent=atras.length+dHoje.length;$('b-ag').style.background=atras.length?'#c0392b':'';
+}
 /* ---------- prazos ---------- */
-async function carregarPrazos(){
+async function carregarPrazos(){carregarAgenda();
   prazos=await api('/api/prazos?status='+$('fstatus').value);
   if($('fstatus').value==='aberto')$('b-prazos').textContent=prazos.length;
   $('l-prazos').innerHTML=prazos.length?tabPrazos(prazos,true):'<div class="vazio">Nenhum prazo nessa lista.</div>';
