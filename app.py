@@ -688,6 +688,7 @@ def calcular_prazo():
 def listar_prazos():
     status = request.args.get("status", "aberto")
     sql = """SELECT pz.*, p.numero, p.area, p.orgao, p.polo_ativo, p.polo_passivo, p.parte_contraria,
+             p.copia_tipo, p.copia_url, p.copia_em, p.sistema,
              c.nome AS cliente, t.audiencia AS eh_audiencia FROM prazos pz
              LEFT JOIN tipos_ato t ON t.id = pz.tipo_id
              LEFT JOIN processos p ON p.id = pz.processo_id LEFT JOIN clientes c ON c.id = p.cliente_id"""
@@ -712,6 +713,17 @@ def listar_prazos():
             r["intimacao_disp"] = it.get("disponibilizacao")
             r["orgao"] = r.get("orgao") or it.get("orgao")
     return jsonify(rows)
+
+
+@app.route("/api/robo/copia", methods=["POST"])
+@login_requerido(permite_robo=True)
+def receber_copia():
+    """O robô avisa onde guardou o PDF do processo (Drive compartilhado)."""
+    d = request.json or {}
+    numero = re.sub(r"\D", "", d.get("numero") or "")
+    db.q("UPDATE processos SET copia_tipo = ?, copia_arquivo = ?, copia_url = COALESCE(?, copia_url), copia_em = ? WHERE numero = ?",
+         d.get("tipo"), d.get("arquivo"), d.get("url"), agora(), numero)
+    return jsonify({"ok": True})
 
 
 @app.route("/api/prazos/<int:zid>/notas", methods=["PATCH"])

@@ -49,7 +49,9 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .ag-e.pint,.ag-k.pint{background:#e3edfb;color:#1d4f91}.ag-e.fat,.ag-k.fat{background:#fde8e8;color:#a32020}.ag-e.aud,.ag-k.aud{background:#e3f4ea;color:#1c6b3c}.ag-e.feito,.ag-k.feito{background:#eef0f3;color:#8a929e;text-decoration:line-through}
 .ag-modo{display:inline-flex;border:1px solid var(--borda);border-radius:6px;overflow:hidden}.ag-modo button{border:0;background:#fff;padding:4px 10px;font-size:12.5px;cursor:pointer;color:var(--cinza)}.ag-modo button.on{background:var(--azul2);color:#fff}
 .ag-dia{font-weight:600;font-size:12.5px;color:var(--cinza);text-transform:uppercase;padding:10px 0 4px;border-bottom:1px solid var(--borda)}.ag-dia.hoje{color:var(--azul2)}.ag-dia.atr{color:#a32020}
-.ag-row{display:grid;grid-template-columns:124px minmax(0,1.3fr) minmax(0,1.6fr) auto;gap:10px;align-items:center;padding:6px 4px;border-bottom:1px solid #eef0f3;font-size:13px;cursor:pointer}.ag-row:hover{background:#f6f9fd}
+.ag-data{display:flex;flex-direction:column;line-height:1.15}.ag-data b{font-size:16px;color:var(--azul)}.ag-data small{font-size:11px;color:var(--cinza);text-transform:uppercase}
+.ag-row.atr .ag-data b,.ag-row.atr .ag-data small{color:#c0392b}.ag-row.atr{background:#fff6f6}.ag-row.hoje .ag-data b{color:var(--azul2)}.ag-row.hoje{background:#f2f7ff}
+.ag-row{display:grid;grid-template-columns:104px 112px minmax(0,1.2fr) minmax(0,1.6fr) auto;gap:10px;align-items:center;padding:6px 4px;border-bottom:1px solid #eef0f3;font-size:13px;cursor:pointer}.ag-row:hover{background:#f6f9fd}
 .ag-det{background:#f8fafd;border:1px solid var(--borda);border-top:0;padding:8px 12px 10px;font-size:13px;margin-bottom:6px}
 .ag-det h4{font-size:11px;text-transform:uppercase;color:var(--cinza);margin:8px 0 3px;letter-spacing:.3px}
 .ag-txt{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#fff;border:1px solid var(--borda);border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.5;max-height:320px;overflow:auto}
@@ -536,10 +538,17 @@ function agPartes(z){
 function djPolo(papel){const p=String(papel||'').toUpperCase();
   if(/^(RÉU|REU|RÉ)(\s|$)/.test(p)||/^(RECLAMAD|REQUERID|EXECUTAD|EMBARGAD|IMPETRAD|AGRAVAD|RECORRID|APELAD|DEVEDOR|POLO PASSIVO)/.test(p))return 'passivo';
   if(/^(AUTOR|RECLAMANTE|REQUERENTE|EXEQUENTE|EMBARGANTE|IMPETRANTE|AGRAVANTE|RECORRENTE|APELANTE|CREDOR|POLO ATIVO)/.test(p))return 'ativo';return null}
+function agCopia(z){
+  if(!z.numero)return '<span class="mut">Sem processo vinculado.</span>';
+  const busca='https://drive.google.com/drive/search?q='+encodeURIComponent(z.numero_formatado)+'&authuser=adalberto%40aebadvocacia.com';
+  if(z.copia_url)return `<a href="${esc(z.copia_url)}" target="_blank" rel="noopener">📁 ${z.copia_tipo==='integral'?'Cópia integral':'Petição inicial'} (baixada em ${br(z.copia_em)})</a>`;
+  if(z.copia_tipo)return `<a href="${busca}" target="_blank" rel="noopener">📁 ${z.copia_tipo==='integral'?'Cópia integral':'Petição inicial'} no Drive (baixada em ${br(z.copia_em)})</a>${z.copia_tipo!=='integral'?' <span class="mut">· no eproc o robô ainda baixa só a inicial</span>':''}`;
+  return `<span class="mut">Ainda não baixada pelo robô.</span> <a href="${busca}" target="_blank" rel="noopener">procurar no Drive</a>`}
 function agDetalhe(z){
   return `<div class="ag-det" onclick="event.stopPropagation()">
    <h4>Intimação ${z.intimacao_disp?`<span class="mut" style="text-transform:none;font-weight:400">· disponibilizada em ${br(z.intimacao_disp)}, publicada em ${br(z.data_publicacao)}</span>`:''}</h4>
    ${z.intimacao_texto?`<div class="ag-txt">${esc(z.intimacao_texto)}</div>${z.intimacao_link?`<a href="${esc(z.intimacao_link)}" target="_blank" rel="noopener">Abrir no tribunal</a>`:''}`:'<div class="mut">Prazo lançado sem intimação vinculada.</div>'}
+   <h4>Cópia do processo</h4>${agCopia(z)}
    <h4>Entendimento e sugestão</h4><textarea id="ag-res-${z.id}" rows="3" placeholder="O que a intimação pede e como sugiro agir">${esc(z.resumo||'')}</textarea>
    <h4>Petição / minuta</h4>${z.peticao_url?`<a href="${esc(z.peticao_url)}" target="_blank" rel="noopener">📄 Abrir a minuta</a>`:'<span class="mut">Ainda não feita.</span>'}
    <input id="ag-pet-${z.id}" value="${esc(z.peticao_url||'')}" placeholder="Link da minuta (Docs, Drive…)" style="margin-top:4px">
@@ -554,7 +563,9 @@ function desenharLista(ev,hoje){
   $('ag-mes').textContent='Agenda';
   $('ag-cal').innerHTML=dias.length?dias.map(d=>{const dt=new Date(d+'T12:00:00');const atr=d<hoje;
     const tit=(atr?'⚠ ATRASADO · ':d===hoje?'Hoje · ':'')+dt.toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric'});
-    return `<div class="ag-dia ${atr?'atr':d===hoje?'hoje':''}">${tit}</div>`+grupos[d].map(e=>{const z=e.z;const ab=agAbertos.has(z.id);return `<div class="ag-row" onclick="agToggle(${z.id})">
+    const sem=dt.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','');
+    return grupos[d].map(e=>{const z=e.z;const ab=agAbertos.has(z.id);return `<div class="ag-row ${atr?'atr':d===hoje?'hoje':''}" onclick="agToggle(${z.id})">
+      <span class="ag-data"><b>${br(d)}</b><small>${atr?'⚠ atrasado':d===hoje?'hoje':sem}</small></span>
       <span class="ag-e ${e.c}" style="text-align:center">${e.c==='pint'?'interno':e.c==='fat'?'fatal':'audiência'+(z.hora?' '+z.hora.slice(0,5):'')}</span>
       <span><b>${esc(z.descricao)}</b> ${z.peticao_url?'<span title="Minuta pronta">📄</span>':''}${z.resumo?'<span title="Com entendimento">💡</span>':''}${z.observacoes?`<div class="mut">${esc(z.observacoes)}</div>`:''}</span>
       <span>${agPartes(z)}<div class="mut" style="font-size:12px"><span class="mono">${esc(z.numero_formatado||'sem processo')}</span>${z.orgao?' · '+esc(z.orgao):''}</div></span>

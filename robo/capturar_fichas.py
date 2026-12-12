@@ -164,7 +164,27 @@ def _html_texto(h):
     return re.sub(r"\n\s*\n+", "\n", _h.unescape(re.sub(r"<[^>]+>", " ", h)))
 
 
-def inicial_eproc(page):
+_COPIAS = {}
+PASTAS_COPIA = [Path(r"G:\Drives compartilhados\Operacional\RoboJuridico\Processos"), config.BASE / "processos"]
+
+
+def salvar_copia(numero, dados, tipo):
+    """Guarda o PDF baixado no Drive compartilhado (pasta Processos/<número>) e avisa o site."""
+    nome = f"{fmt_cnj(numero)} - {'copia integral' if tipo == 'integral' else 'peticao inicial'}.pdf"
+    for base in PASTAS_COPIA:
+        try:
+            if not base.parent.exists():
+                continue
+            pasta = base / fmt_cnj(numero)
+            pasta.mkdir(parents=True, exist_ok=True)
+            (pasta / nome).write_bytes(dados)
+            return str(pasta / nome)
+        except OSError:
+            continue
+    return None
+
+
+def inicial_eproc(page, numero=None):
     """Na capa do eproc, abre o documento INIC do evento 1 (petição inicial)."""
     links = page.evaluate("""() => [...document.querySelectorAll('a')]
         .map(a => ({t: (a.innerText || '').trim(), h: a.href}))
@@ -177,6 +197,8 @@ def inicial_eproc(page):
         tipo = r.headers.get("content-type", "")
         corpo = r.body()
         if corpo[:4] == b"%PDF" or "pdf" in tipo:
+            if numero:
+                _COPIAS[numero] = (salvar_copia(numero, corpo, "inicial"), "inicial")
             return _texto_pdf_bytes(corpo)
         html = corpo.decode("utf-8", "ignore") if "utf" in tipo.lower() else corpo.decode("latin-1", "ignore")
         m = re.search(r"""<(?:iframe|embed|object)[^>]+(?:src|data)=["']([^"']+)["']""", html, re.I)
@@ -196,6 +218,7 @@ def inicial_pje(page, numero):
     pdf = _get(page, f"{base}/pje-comum-api/api/processos/id/{pid}/documentos/agrupados?processoCompleto=true", True)
     if not pdf.startswith(b"%PDF"):
         raise RuntimeError("o PJe não devolveu o PDF do processo")
+    _COPIAS[numero] = (salvar_copia(numero, pdf, "integral"), "integral")
     return _texto_pdf_bytes(pdf, max_paginas=60)  # a inicial está no começo dos autos
 
 
@@ -280,6 +303,11 @@ def processar(pend, tok):
             r = requests.post(f"{SERVIDOR}/api/robo/inicial", headers=_hdr(tok), timeout=180,
                               json={"numero": n, "texto": texto[:400000], "fonte": "eproc TJRS" if n[13] == "8" else "PJe TRT4"})
             log(f"  {fmt_cnj(n)}: inicial -> {r.status_code} {r.text[:120]}")
+            arq, tipo = _COPIAS.pop(n, (None, None))
+            if arq:
+                requests.post(f"{SERVIDOR}/api/robo/copia", headers=_hdr(tok), timeout=60,
+                              json={"numero": n, "arquivo": arq, "tipo": tipo})
+                log(f"  {fmt_cnj(n)}: cópia guardada em {arq}")
         except Exception as e:
             log(f"  {fmt_cnj(n)}: inicial não baixada ({str(e)[:120]})")
 
@@ -312,7 +340,7 @@ def processar(pend, tok):
             for n in lista:
                 try:
                     enviar(n, ficha_eproc(page, n))
-                    mandar_inicial(n, lambda: inicial_eproc(page))
+                    mandar_inicial(n, lambda: inicial_eproc(page, n))
                 except Exception as e:
                     falhou(n, str(e)[:120])
             ctx.close()
