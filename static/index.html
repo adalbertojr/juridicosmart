@@ -37,8 +37,14 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .portal-on{color:#c0392b!important;border-color:#c0392b!important;background:#fdecec!important;font-weight:600}
 .trat input,.trat select{padding-top:5px;padding-bottom:5px}.trat .rodape{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .ficha{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 16px;background:var(--claro);border-radius:8px;padding:12px 14px;margin:10px 0}
+.qcap{display:flex;align-items:center;gap:0;margin-left:auto;margin-right:10px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);border-radius:6px;overflow:hidden}
+.qcap input{background:transparent;border:0;color:#fff;padding:6px 10px;width:250px;font-size:13px;outline:none}.qcap input::placeholder{color:rgba(255,255,255,.6)}
+.qcap label{cursor:pointer;padding:4px 8px;margin:0;color:#fff;font-size:15px}.qcap button{border:0;background:#c49a5a;color:#fff;padding:7px 12px;font-size:13px;cursor:pointer;font-weight:600}
 .ag-wrap{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;align-items:start}
-@media(max-width:900px){.ag-wrap{grid-template-columns:1fr}}
+@media(max-width:900px){.qcap{display:flex;align-items:center;gap:0;margin-left:auto;margin-right:10px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);border-radius:6px;overflow:hidden}
+.qcap input{background:transparent;border:0;color:#fff;padding:6px 10px;width:250px;font-size:13px;outline:none}.qcap input::placeholder{color:rgba(255,255,255,.6)}
+.qcap label{cursor:pointer;padding:4px 8px;margin:0;color:#fff;font-size:15px}.qcap button{border:0;background:#c49a5a;color:#fff;padding:7px 12px;font-size:13px;cursor:pointer;font-weight:600}
+.ag-wrap{grid-template-columns:1fr}}
 .ag-g{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--borda);border-radius:8px;overflow:hidden;background:#fff}
 .ag-h{background:var(--claro);font-size:11px;font-weight:600;color:var(--cinza);text-transform:uppercase;padding:5px 6px;text-align:center}
 .ag-d{min-height:92px;border-top:1px solid var(--borda);border-left:1px solid var(--borda);padding:3px 4px;font-size:11.5px;cursor:pointer}
@@ -90,11 +96,16 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
   <h1>JurídicoSmart</h1>
   <nav>
     <button data-aba="agenda" class="on" onclick="aba('agenda')">Agenda <span class="bdg" id="b-ag">0</span></button>
-    <button data-aba="capturar" onclick="aba('capturar')">Capturar</button>
     <button data-aba="prazos" onclick="aba('prazos')">Prazos <span class="bdg" id="b-prazos">0</span></button>
     <button data-aba="processos" onclick="aba('processos')">Processos <span class="bdg" id="b-proc">0</span></button>
     <button data-aba="intimacoes" onclick="aba('intimacoes')">Intimações <span class="bdg" id="b-int">0</span></button>
+    <button data-aba="capturar" onclick="aba('capturar')">Capturar</button>
   </nav>
+  <div class="qcap" title="Digite um número, cole uma lista ou envie uma planilha">
+    <input id="qcap" placeholder="Nº do processo ou cole uma lista…" onkeydown="if(event.key==='Enter')capRapida()" onpaste="setTimeout(()=>{if(extrairNumeros(this.value).length>1)capRapida()},50)">
+    <label title="Enviar planilha (.xlsx, .csv, .txt)">📎<input type="file" accept=".xlsx,.xls,.csv,.txt" style="display:none" onchange="capArquivo(this)"></label>
+    <button onclick="capRapida()">Capturar</button>
+  </div>
   <button class="sair" onclick="sair()">Sair</button>
 </header>
 <div id="rede" style="display:none;padding:6px 24px;font-size:13px"></div>
@@ -317,6 +328,9 @@ async function lerPlanilha(inp){
   contar();toast(nums.length+' número(s) lidos de '+f.name);inp.value='';
 }
 let capLista=[],capTimer=null;
+async function capRapida(){const v=$('qcap').value;if(!extrairNumeros(v).length){toast('Nenhum número de processo encontrado.');return}
+  $('cap-txt').value=v;$('qcap').value='';contar();aba('capturar');capturar()}
+async function capArquivo(inp){aba('capturar');await lerPlanilha(inp);inp.value='';if(extrairNumeros($('cap-txt').value).length)capturar()}
 async function capturar(){
   const nums=extrairNumeros($('cap-txt').value);
   if(!nums.length){toast('Nenhum número de processo encontrado.');return}
