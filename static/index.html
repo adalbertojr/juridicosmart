@@ -524,12 +524,12 @@ function cartaoInt(i){
        <div style="flex:0 0 210px"><label>Tipo de ato <a href="#" onclick="novoTipo('i-tipo-${k}');return false" style="float:right">+ novo tipo</a></label>
          <input id="i-tipo-${k}" list="dl-tipos" value="${esc(tipo?tipo.nome:'')}" oninput="intTipo('${k}')" autocomplete="off"><div id="i-tipo-${k}-erro" class="vencido" style="font-size:12px"></div></div>
        <div class="int-prz-${k}" style="flex:0 0 58px${tipo&&tipo.audiencia?';display:none':''}"><label>Dias</label><input id="i-dias-${k}" type="number" min="0" value="${s.dias??''}" oninput="intPrev('${k}')"></div>
-       <div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label>Publicação</label><input id="i-pub-${k}" type="date" value="${esc(i.publicacao||'')}" oninput="intPrev('${k}')"></div>
+       <input type="hidden" id="i-pub-${k}" value="${esc(i.publicacao||'')}">
+       <div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Vencimento pelos critérios do escritório: conta da publicação, só dias úteis, sem sábado, domingo e recesso">Data do prazo</label><input id="i-venc-${k}" readonly tabindex="-1" style="background:#fff;font-weight:600"></div>
+       <div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Prazo fatal menos 1 dia: é a data que vai para a agenda">Prazo interno</label><input id="i-int-${k}" readonly tabindex="-1" style="background:#fff;font-weight:600;color:var(--azul2)"></div>
        ${i.area==='civel'?`<div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Ciência no portal (Tema 1.180)">Ciência portal</label><input id="i-portal-${k}" type="date" oninput="intPrev('${k}')"></div>`:''}
        <div class="int-aud-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?'':';display:none'}"><label>Data</label><input id="i-ev-${k}" type="date" value="${esc(aud.data||'')}"></div>
        <div class="int-aud-${k}" style="flex:0 0 92px${tipo&&tipo.audiencia?'':';display:none'}"><label>Hora</label><input id="i-hora-${k}" type="time" value="${esc(aud.hora||'')}"></div>
-       <div style="flex:0 0 190px"><label>Cliente</label><input id="i-cli-${k}" list="dl-cli" value="${esc(i.cliente||'')}" placeholder="Escolha ou digite o cliente"></div>
-       <div style="flex:0 0 140px"><label>Cliente é</label><select id="i-polo-${k}"><option value="reu"${i.area==='trabalhista'?' selected':''}>Réu</option><option value="autor"${i.area!=='trabalhista'?' selected':''}>Autor</option></select></div>
        <div style="flex:1 1 160px"><label>Observações</label><input id="i-obs-${k}"></div>
      </div>
      <div class="int-aud-${k}" ${tipo&&tipo.audiencia?'':'style="display:none"'}><label>Endereço / local (vai para o Google Agenda)</label><input id="i-end-${k}" value="${esc(s.endereco||(aud.link?aud.link:''))}" placeholder="${aud.modo==='telepresencial'?'Telepresencial — cole o link':'Endereço da vara'}"></div>
@@ -552,15 +552,17 @@ function intTipo(k){
 let _ip={};
 function intPrev(k){clearTimeout(_ip[k]);_ip[k]=setTimeout(async()=>{
   const t=tipoPorNome($('i-tipo-'+k).value);const el=$('i-prev-'+k);if(!el)return;
-  if(!t||t.audiencia){el.textContent='';return}
-  if(!$('i-pub-'+k).value||$('i-dias-'+k).value===''){el.textContent='';return}
-  if(Number($('i-dias-'+k).value)===0){el.textContent='Sem prazo (só ciência).';return}
+  const v=$('i-venc-'+k),n=$('i-int-'+k);const por=(a,b,c)=>{if(v)v.value=a;if(n)n.value=b;el.innerHTML=c||''};
+  if(!t||t.audiencia)return por('','');
+  if(!$('i-pub-'+k).value)return por('','','Sem data de publicação.');
+  if($('i-dias-'+k).value==='')return por('','');
+  if(Number($('i-dias-'+k).value)===0)return por('—','—','Sem prazo (só ciência).');
   try{const r=await api('/api/prazos/calcular',{method:'POST',body:{tipo_id:t.id,dias:$('i-dias-'+k).value,data_publicacao:$('i-pub-'+k).value,data_portal:($('i-portal-'+k)||{}).value||null}});
-    el.innerHTML=`Vencimento: <b>${br(r.vencimento)}</b>${r.vencimento_portal?` · pelo portal: <b>${br(r.vencimento_portal)}</b>`:''} · Prazo interno (agenda): <b>${br(r.prazo_interno)}</b>`}catch(e){el.textContent=e.message}},200)}
+    por(br(r.vencimento),br(r.prazo_interno),`Publicação ${br($('i-pub-'+k).value)}${r.vencimento_portal?` · pelo portal vence <b>${br(r.vencimento_portal)}</b>`:''}`)}catch(e){por('','',esc(e.message))}},200)}
 async function confirmarInt(k){
   const t=tipoPorNome($('i-tipo-'+k).value);
   if(!t){$('i-tipo-'+k+'-erro').textContent='Escolha um tipo da lista (ou cadastre um novo).';return}
-  const body={tipo_id:t.id,observacoes:$('i-obs-'+k).value,cliente:$('i-cli-'+k).value||null,polo:$('i-polo-'+k).value};
+  const body={tipo_id:t.id,observacoes:$('i-obs-'+k).value};
   if(t.audiencia){body.evento=$('i-ev-'+k).value;body.hora=$('i-hora-'+k).value||null;const e=$('i-end-'+k).value;if(/^https?:/.test(e))body.link_audiencia=e;else body.endereco=e;body.data_publicacao=$('i-ev-'+k).value}
   else{body.dias=$('i-dias-'+k).value;body.data_publicacao=$('i-pub-'+k).value;body.data_portal=($('i-portal-'+k)||{}).value||null}
   try{const r=await api(`/api/intimacoes/${encodeURIComponent(k)}/confirmar`,{method:'POST',body});
@@ -569,7 +571,7 @@ async function confirmarInt(k){
   }catch(e){if(e.message!=='login')toast(e.message)}
 }
 async function fichaInt(k){
-  try{const r=await api(`/api/intimacoes/${encodeURIComponent(k)}/ficha`,{method:'POST',body:{cliente:$('i-cli-'+k).value||null,polo:$('i-polo-'+k).value}});
+  try{const r=await api(`/api/intimacoes/${encodeURIComponent(k)}/ficha`,{method:'POST',body:{}});
     toast('Ficha criada: buscando no Diário; o robô completa o resto.');await completarDjen(r.processo_id,r.numero);
     await carregarProcessos();await carregarIntimacoes();verProcesso(r.processo_id);
   }catch(e){if(e.message!=='login')toast(e.message)}

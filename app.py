@@ -893,8 +893,21 @@ def salvar_intimacao():
     return jsonify({"ok": True})
 
 
+def _nosso_cliente(item):
+    """Parte(s) que o escritório representa na publicação (advogado com a nossa OAB)."""
+    nomes = [p["nome"] for p in item.get("partes") or [] if isinstance(p, dict)
+             and any(djen.MEU_OAB in re.sub(r"\D", "", a) for a in p.get("advogados") or [])]
+    return nomes[0] if nomes else None
+
+
 def _ficha_da_intimacao(item, cliente=None, polo=None):
-    """Cadastra (ou completa) o processo da intimação; o robô entra na fila para a ficha completa."""
+    """Cadastra (ou completa) o processo da intimação; o robô entra na fila para a ficha completa.
+    Sem cliente/polo informados, usa a parte em que o escritório aparece como advogado."""
+    auto_cli, auto_polo = not cliente, not polo
+    if auto_cli:
+        cliente = _nosso_cliente(item)
+    if auto_polo:
+        polo = intim.nosso_polo(item.get("partes") if isinstance(item.get("partes"), list) else [])
     numero = re.sub(r"\D", "", str(item.get("processo") or ""))
     if len(numero) != 20:
         return None
@@ -906,6 +919,10 @@ def _ficha_da_intimacao(item, cliente=None, polo=None):
              item.get("classe"), agora(), agora(), agora_us())
         p = db.one("SELECT id, cliente_id, polo FROM processos WHERE numero = ?", numero)
     sets, args = [], []
+    if auto_cli and p.get("cliente_id"):
+        cliente = None  # não troca o cliente já cadastrado
+    if auto_polo and p.get("polo"):
+        polo = None
     if cliente:
         sets.append("cliente_id = ?"); args.append(_cliente_id(cliente))
     if polo in ("autor", "reu"):
