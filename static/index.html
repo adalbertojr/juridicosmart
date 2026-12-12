@@ -31,6 +31,8 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .caixa.larga{width:min(920px,96vw)}.caixa h3{margin:0 0 6px;font-size:16px}
 .acoes{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 .prev{background:var(--claro);border-radius:6px;padding:10px 12px;margin-top:12px;font-size:13px;line-height:1.6}
+.trat{padding:8px 12px;margin-top:8px;line-height:1.45}.trat .linha{display:flex;flex-wrap:wrap;gap:0 10px}.trat label{margin:6px 0 2px}
+.trat input,.trat select{padding-top:5px;padding-bottom:5px}.trat .rodape{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .ficha{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 16px;background:var(--claro);border-radius:8px;padding:12px 14px;margin:10px 0}
 .ficha div b{display:block;font-size:11px;color:var(--cinza);font-weight:600;text-transform:uppercase}
 .aviso{background:#fff7e6;border:1px solid #f1d39b;border-radius:6px;padding:8px 10px;margin:8px 0;font-size:13px}
@@ -477,26 +479,28 @@ function cartaoInt(i){
      <tr><th>Classe</th><td>${esc(i.classe||'—')}</td><th>Disponibilização / publicação</th><td>${br(i.disponibilizacao)} / <b>${br(i.publicacao)}</b></td></tr>
      <tr><th>Partes e advogados</th><td colspan="3">${typeof i.partes==='string'?esc(i.partes):(i.partes||[]).map(p=>`<div style="margin:2px 0"><b>${esc(p.papel)}:</b> ${esc(p.nome)}${(p.advogados||[]).length?`<div class="mut" style="margin-left:14px">Adv.: ${p.advogados.map(a=>/70659/.test(a)?`<b style="color:var(--azul2)">${esc(a)}</b>`:esc(a)).join('; ')}</div>`:'<div class="mut" style="margin-left:14px">Adv.: não informado na publicação</div>'}</div>`).join('')||'—'}${i.cliente?` <span class="tag">cliente: ${esc(i.cliente)}</span>`:''}</td></tr></table>
    <details${pend?' open':''}><summary style="cursor:pointer;color:var(--azul2)">Texto da intimação</summary><pre style="font-size:13.5px;line-height:1.55;max-height:340px">${esc(i.texto||'')}</pre>${i.link?`<a href="${esc(i.link)}" target="_blank" rel="noopener">Abrir o documento no tribunal</a>`:''}</details>
-   ${pend?`<div class="prev" style="background:#f3f7fd">
+   ${pend?`<div class="prev trat" style="background:#f3f7fd">
      <div><b>Tratamento sugerido:</b> ${esc(s.tipo||'—')} <span class="mut">(${esc(s.motivo||'')} · ${CONF[s.confianca]||''})</span></div>
-     <div class="grid3" style="margin-top:4px">
-       <div><label>Tipo de ato <a href="#" onclick="novoTipo('i-tipo-${k}');return false" style="float:right">+ novo tipo</a></label>
+     <div class="linha">
+       <div style="flex:2.2 1 220px"><label>Tipo de ato <a href="#" onclick="novoTipo('i-tipo-${k}');return false" style="float:right">+ novo tipo</a></label>
          <input id="i-tipo-${k}" list="dl-tipos" value="${esc(tipo?tipo.nome:'')}" oninput="intTipo('${k}')" autocomplete="off"><div id="i-tipo-${k}-erro" class="vencido" style="font-size:12px"></div></div>
-       <div class="int-prz-${k}" ${tipo&&tipo.audiencia?'style="display:none"':''}><label>Dias</label><input id="i-dias-${k}" type="number" min="0" value="${s.dias??''}" oninput="intPrev('${k}')"></div>
-       <div class="int-prz-${k}" ${tipo&&tipo.audiencia?'style="display:none"':''}><label>Publicação</label><input id="i-pub-${k}" type="date" value="${esc(i.publicacao||'')}" oninput="intPrev('${k}')"></div>
-       <div class="int-aud-${k}" ${tipo&&tipo.audiencia?'':'style="display:none"'}><label>Data</label><input id="i-ev-${k}" type="date" value="${esc(aud.data||'')}"></div>
-       <div class="int-aud-${k}" ${tipo&&tipo.audiencia?'':'style="display:none"'}><label>Hora</label><input id="i-hora-${k}" type="time" value="${esc(aud.hora||'')}"></div>
+       <div class="int-prz-${k}" style="flex:0 1 70px${tipo&&tipo.audiencia?';display:none':''}"><label>Dias</label><input id="i-dias-${k}" type="number" min="0" value="${s.dias??''}" oninput="intPrev('${k}')"></div>
+       <div class="int-prz-${k}" style="flex:1 1 140px${tipo&&tipo.audiencia?';display:none':''}"><label>Publicação</label><input id="i-pub-${k}" type="date" value="${esc(i.publicacao||'')}" oninput="intPrev('${k}')"></div>
+       ${i.area==='civel'?`<div class="int-prz-${k}" style="flex:1 1 140px${tipo&&tipo.audiencia?';display:none':''}"><label>Ciência no portal (Tema 1.180)</label><input id="i-portal-${k}" type="date" oninput="intPrev('${k}')"></div>`:''}
+       <div class="int-aud-${k}" style="flex:1 1 140px${tipo&&tipo.audiencia?'':';display:none'}"><label>Data</label><input id="i-ev-${k}" type="date" value="${esc(aud.data||'')}"></div>
+       <div class="int-aud-${k}" style="flex:0 1 100px${tipo&&tipo.audiencia?'':';display:none'}"><label>Hora</label><input id="i-hora-${k}" type="time" value="${esc(aud.hora||'')}"></div>
      </div>
      <div class="int-aud-${k}" ${tipo&&tipo.audiencia?'':'style="display:none"'}><label>Endereço / local (vai para o Google Agenda)</label><input id="i-end-${k}" value="${esc(s.endereco||(aud.link?aud.link:''))}" placeholder="${aud.modo==='telepresencial'?'Telepresencial — cole o link':'Endereço da vara'}"></div>
-     ${i.area==='civel'?`<div class="int-prz-${k}"><label>Ciência no portal (Tema 1.180), se houver</label><input id="i-portal-${k}" type="date" oninput="intPrev('${k}')" style="width:200px"></div>`:''}
-     <div class="grid3">
-       <div><label>Cliente</label><input id="i-cli-${k}" list="dl-cli" value="${esc(i.cliente||'')}" placeholder="Escolha ou digite o cliente"></div>
-       <div><label>Cliente é</label><select id="i-polo-${k}"><option value="reu"${i.area==='trabalhista'?' selected':''}>Réu / reclamada</option><option value="autor"${i.area!=='trabalhista'?' selected':''}>Autor / reclamante</option></select></div>
-       <div><label>&nbsp;</label><button class="btn sec" style="width:100%" onclick="fichaInt('${k}')">${i.processo_id?'Abrir / atualizar ficha':'Criar ficha do processo'}</button></div>
+     <div class="linha">
+       <div style="flex:1.6 1 190px"><label>Cliente</label><input id="i-cli-${k}" list="dl-cli" value="${esc(i.cliente||'')}" placeholder="Escolha ou digite o cliente"></div>
+       <div style="flex:1 1 150px"><label>Cliente é</label><select id="i-polo-${k}"><option value="reu"${i.area==='trabalhista'?' selected':''}>Réu / reclamada</option><option value="autor"${i.area!=='trabalhista'?' selected':''}>Autor / reclamante</option></select></div>
+       <div style="flex:2 1 200px"><label>Observações</label><input id="i-obs-${k}"></div>
      </div>
-     <label>Observações</label><input id="i-obs-${k}">
-     <div id="i-prev-${k}" class="mut" style="margin-top:6px"></div>
-     <div class="acoes"><button class="btn sec peq" id="sil-${k}" onclick="silenciarInt('${k}')" title="Não receber mais intimações deste processo">🔕 Não receber mais deste processo</button><button class="btn sec peq" onclick="descartarInt('${k}')">Descartar</button><button class="btn" onclick="confirmarInt('${k}')">Confirmar</button></div>
+     <div class="rodape">
+       <div id="i-prev-${k}" class="mut" style="flex:1 1 200px"></div>
+       <button class="btn sec peq" onclick="fichaInt('${k}')">${i.processo_id?'Abrir / atualizar ficha':'Criar ficha do processo'}</button>
+       <button class="btn sec peq" id="sil-${k}" onclick="silenciarInt('${k}')" title="Não receber mais intimações deste processo">🔕 Não receber mais deste processo</button><button class="btn sec peq" onclick="descartarInt('${k}')">Descartar</button><button class="btn peq" onclick="confirmarInt('${k}')">Confirmar</button>
+     </div>
    </div>`:(i.status==='silenciada'?`<div class="mut">🔕 Processo silenciado <a href="#" onclick="reativarProc('${esc(i.processo)}');return false">voltar a receber intimações</a></div>`:`<div class="mut">${i.status==='confirmada'?'✔ Confirmada'+(i.prazo_id?' — prazo cadastrado':''):'Descartada'} <a href="#" onclick="reabrirInt('${k}');return false">reabrir</a></div>`)}
   </div>`;
 }
