@@ -235,7 +235,8 @@ MIGRACOES_INTIM = ["processo", "disponibilizacao", "prazo_id"]
 MIGRACOES = [("processos", c) for c in
              ("polo_ativo", "polo_passivo", "outros_participantes", "advogados", "djen_atualizado_em",
               "valor_causa_fonte", "captura_solicitada_em", "captura_concluida_em", "captura_erro", "inicial_solicitada_em",
-              "copia_tipo", "copia_arquivo", "copia_url", "copia_em")]
+              "copia_tipo", "copia_arquivo", "copia_url", "copia_em",
+              "partes_curto", "estagio", "proximo_passo")]
 
 
 def init_db():

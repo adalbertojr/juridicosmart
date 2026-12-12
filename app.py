@@ -214,7 +214,8 @@ def _cliente_id(nome):
 CAMPOS_FICHA = ["tribunal", "sistema", "grau", "classe", "assuntos", "orgao", "data_ajuizamento",
                 "ultima_movimentacao", "ultima_movimentacao_data"]
 CAMPOS_DJEN = ["polo_ativo", "polo_passivo", "outros_participantes", "advogados"]
-CAMPOS_EDITAVEIS = ["polo", "area", "parte_contraria", "valor_causa", "situacao", "observacoes"] + CAMPOS_FICHA + CAMPOS_DJEN
+CAMPOS_EDITAVEIS = ["polo", "area", "parte_contraria", "valor_causa", "situacao", "observacoes",
+                    "partes_curto", "estagio", "proximo_passo"] + CAMPOS_FICHA + CAMPOS_DJEN
 
 
 def _gravar_ficha(pid, ficha):
@@ -234,12 +235,107 @@ def _gravar_ficha(pid, ficha):
 def listar_processos():
     rows = db.q("""
         SELECT p.*, c.nome AS cliente,
-          (SELECT MIN(prazo_interno) FROM prazos pz WHERE pz.processo_id = p.id AND pz.status = 'aberto') AS proximo_prazo
+          (SELECT MIN(prazo_interno) FROM prazos pz WHERE pz.processo_id = p.id AND pz.status = 'aberto') AS proximo_prazo,
+          (SELECT SUM(valor) FROM pedidos pd WHERE pd.processo_id = p.id AND pd.risco IN ('provavel', 'possivel')) AS contingencia,
+          (SELECT COUNT(*) FROM pedidos pd WHERE pd.processo_id = p.id) AS n_pedidos
         FROM processos p LEFT JOIN clientes c ON c.id = p.cliente_id
         ORDER BY c.nome, p.numero""")
+    movs = {}
+    for m in db.q("SELECT processo_id, nome, complemento FROM movimentos ORDER BY data_hora DESC"):
+        movs.setdefault(m["processo_id"], []).append(m)
     for r in rows:
         r["numero_formatado"] = datajud.formatar(r["numero"])
+        r["partes_auto"] = _partes_curto(r)
+        est, prox = _estagio_auto(movs.get(r["id"], []), r.get("ultima_movimentacao"))
+        r["estagio_auto"], r["proximo_passo_auto"] = est, prox
     return jsonify(rows)
+
+
+# ------------------------------------------------ nome curto das partes e estágio do processo
+_SUFIXOS = {"ltda", "ltda.", "s/a", "s.a.", "sa", "s.a", "epp", "me", "eireli", "cia", "cia.", "-", "&", "e",
+            "de", "da", "do", "das", "dos"}
+_EMPRESA = re.compile(r"\b(ltda|s/?a|s\.a\.|eireli|epp|me|cia|comercio|comércio|industria|indústria|servicos|serviços|"
+                      r"participacoes|participações|empreendimentos|incorporacoes|incorporações|condominio|condomínio|"
+                      r"associacao|associação|banco|construtora|grupo)\b", re.I)
+
+
+_GENERICO = re.compile(r"^(ltda\.?|s/?a\.?|eireli|epp|me|cia\.?|com[eé]rcio|ind[uú]stria|servi[cç]os|participa[cç][oõ]es|"
+                       r"administra[cç][aã]o|empreendimentos|incorpora[cç][oõ]es|construtora|grupo|banco|condom[ií]nio|"
+                       r"associa[cç][aã]o|edif[ií]cio|laborat[oó]rios?|transportes?|distribuidora|importa[cç][aã]o|"
+                       r"exporta[cç][aã]o|log[ií]stica|tecnologia|solu[cç][oõ]es|do|da|de|dos|das|e|&|-)$", re.I)
+
+
+def _curto(nome):
+    """'META CORREIAS & MAQUINAS LTDA' -> 'Meta'; 'JOÃO CARLOS DA SILVA' -> 'João Silva'."""
+    if not nome:
+        return ""
+    nome = re.split(r"[,(]| - ", str(nome))[0].strip()
+    pal = [w for w in nome.split() if w]
+    if not pal:
+        return ""
+    cap = lambda w: w if any(c.islower() for c in w) else w.capitalize()
+    if len(pal) <= 2:
+        return " ".join(cap(w) for w in pal)
+    if _EMPRESA.search(nome):
+        while len(pal) > 1 and _GENERICO.match(pal[0]):  # 'Construtora Barbosa Mello' -> 'Barbosa Mello'
+            pal = pal[1:]
+        ini = []
+        for w in pal:
+            if w.lower() in _SUFIXOS or _GENERICO.match(w) or len(ini) == 2:
+                break
+            ini.append(w)
+        return " ".join(cap(w) for w in (ini or pal[:1]))
+    fim = [w for w in pal[1:] if w.lower() not in _SUFIXOS]
+    return " ".join(cap(w) for w in [pal[0]] + fim[-1:])
+
+
+def _partes_curto(r):
+    if r.get("partes_curto"):
+        return r["partes_curto"]
+    cli = r.get("cliente") or (r.get("polo_passivo") if r.get("polo") == "reu" else r.get("polo_ativo"))
+    contra = r.get("parte_contraria") or (r.get("polo_ativo") if r.get("polo") == "reu" else r.get("polo_passivo"))
+    a, b = _curto(cli), _curto(contra)
+    return f"{a} x {b}" if a and b else (a or b or "")
+
+
+# (padrão na movimentação, estágio atual, próximo passo) — vale a primeira regra que casar, da mais recente para trás
+_ESTAGIOS = [
+    (r"arquivad|baixa definitiva", "Arquivado", "—"),
+    (r"acordo", "Acordo homologado", "Acompanhar o pagamento das parcelas"),
+    (r"alvar[aá]", "Alvará / levantamento de valores", "Aguardar o levantamento"),
+    (r"extin[cç][aã]o da execu|extinta a execu|execu[cç][aã]o extinta|pagamento do d[eé]bito", "Execução extinta (pago)", "Arquivar"),
+    (r"penhora|bloqueio|sisbajud|bacenjud|renajud|garantia do ju[ií]zo", "Execução: constrição de bens", "Aguardar embargos/impugnação ou levantamento"),
+    (r"embargos [àa] execu|impugna[cç][aã]o .*c[aá]lculo|impugna[cç][aã]o ao cumprimento", "Execução: embargos/impugnação", "Aguardar decisão"),
+    (r"homologa.*c[aá]lculo|homologa[cç][aã]o da liquida", "Cálculos homologados", "Pagar ou garantir a execução"),
+    (r"liquida[cç]|c[aá]lculos?", "Em liquidação", "Aguardar homologação dos cálculos"),
+    (r"cumprimento de senten|in[ií]cio da execu|execu[cç][aã]o", "Em execução", "Aguardar pagamento/garantia"),
+    (r"tr[aâ]nsit", "Trânsito em julgado", "Liquidação / execução"),
+    (r"recurso de revista|agravo de instrumento em recurso de revista|recurso especial|recurso extraordin", "Recurso a tribunal superior", "Aguardar admissibilidade/julgamento"),
+    (r"provimento|n[aã]o[- ]provimento|ac[oó]rd[aã]o|julgamento do recurso", "Recurso julgado (2º grau)", "Avaliar recurso / aguardar trânsito"),
+    (r"remetidos os autos|recurso ordin[aá]rio|apela[cç][aã]o|recurso inominado|agravo de peti", "Recurso interposto", "Aguardar julgamento do recurso"),
+    (r"embargos de declara", "Embargos de declaração", "Aguardar decisão dos embargos"),
+    (r"proced[eê]ncia em parte|procedente em parte", "Sentença: procedente em parte", "Avaliar recurso (prazo)"),
+    (r"improced[eê]ncia|improcedente", "Sentença: improcedente", "Aguardar recurso da parte contrária"),
+    (r"proced[eê]ncia|procedente", "Sentença: procedente", "Avaliar recurso (prazo)"),
+    (r"senten[cç]a|julgad", "Sentença proferida", "Avaliar recurso (prazo)"),
+    (r"conclus.*(julgamento|senten)", "Concluso para sentença", "Aguardar sentença"),
+    (r"encerrad[ao] a instru|raz[oõ]es finais", "Instrução encerrada", "Aguardar sentença"),
+    (r"per[ií]cia|laudo|perito", "Perícia", "Aguardar laudo / manifestar"),
+    (r"audi[eê]ncia.*(realizada|conduzida)", "Audiência realizada", "Aguardar próxima fase"),
+    (r"audi[eê]ncia.*(designada|redesignada|marcada)", "Audiência designada", "Aguardar audiência"),
+    (r"contesta[cç]|defesa", "Defesa apresentada", "Aguardar instrução"),
+    (r"cita[cç]|notifica[cç][aã]o inicial", "Citação", "Apresentar defesa"),
+    (r"distribu", "Ação distribuída", "Aguardar citação/audiência"),
+]
+
+
+def _estagio_auto(movs, ultima=None):
+    textos = [f"{m.get('nome') or ''} {m.get('complemento') or ''}" for m in movs] or ([ultima] if ultima else [])
+    for t in textos:
+        for pad, est, prox in _ESTAGIOS:
+            if re.search(pad, t, re.I):
+                return est, prox
+    return (ultima or ""), ""
 
 
 @app.route("/api/processos", methods=["POST"])
@@ -1107,9 +1203,102 @@ def silenciar_processo(iid):
 @login_requerido()
 def listar_silenciados():
     rows = db.q("SELECT * FROM silenciados ORDER BY criado_em DESC")
+    movs = {}
+    for m in db.q("SELECT processo_id, nome, complemento FROM movimentos ORDER BY data_hora DESC"):
+        movs.setdefault(m["processo_id"], []).append(m)
     for r in rows:
         r["numero_formatado"] = datajud.formatar(r["numero"])
+        r["partes_auto"] = _partes_curto(r)
+        est, prox = _estagio_auto(movs.get(r["id"], []), r.get("ultima_movimentacao"))
+        r["estagio_auto"], r["proximo_passo_auto"] = est, prox
     return jsonify(rows)
+
+
+# ------------------------------------------------ nome curto das partes e estágio do processo
+_SUFIXOS = {"ltda", "ltda.", "s/a", "s.a.", "sa", "s.a", "epp", "me", "eireli", "cia", "cia.", "-", "&", "e",
+            "de", "da", "do", "das", "dos"}
+_EMPRESA = re.compile(r"\b(ltda|s/?a|s\.a\.|eireli|epp|me|cia|comercio|comércio|industria|indústria|servicos|serviços|"
+                      r"participacoes|participações|empreendimentos|incorporacoes|incorporações|condominio|condomínio|"
+                      r"associacao|associação|banco|construtora|grupo)\b", re.I)
+
+
+_GENERICO = re.compile(r"^(ltda\.?|s/?a\.?|eireli|epp|me|cia\.?|com[eé]rcio|ind[uú]stria|servi[cç]os|participa[cç][oõ]es|"
+                       r"administra[cç][aã]o|empreendimentos|incorpora[cç][oõ]es|construtora|grupo|banco|condom[ií]nio|"
+                       r"associa[cç][aã]o|edif[ií]cio|laborat[oó]rios?|transportes?|distribuidora|importa[cç][aã]o|"
+                       r"exporta[cç][aã]o|log[ií]stica|tecnologia|solu[cç][oõ]es|do|da|de|dos|das|e|&|-)$", re.I)
+
+
+def _curto(nome):
+    """'META CORREIAS & MAQUINAS LTDA' -> 'Meta'; 'JOÃO CARLOS DA SILVA' -> 'João Silva'."""
+    if not nome:
+        return ""
+    nome = re.split(r"[,(]| - ", str(nome))[0].strip()
+    pal = [w for w in nome.split() if w]
+    if not pal:
+        return ""
+    cap = lambda w: w if any(c.islower() for c in w) else w.capitalize()
+    if len(pal) <= 2:
+        return " ".join(cap(w) for w in pal)
+    if _EMPRESA.search(nome):
+        while len(pal) > 1 and _GENERICO.match(pal[0]):  # 'Construtora Barbosa Mello' -> 'Barbosa Mello'
+            pal = pal[1:]
+        ini = []
+        for w in pal:
+            if w.lower() in _SUFIXOS or _GENERICO.match(w) or len(ini) == 2:
+                break
+            ini.append(w)
+        return " ".join(cap(w) for w in (ini or pal[:1]))
+    fim = [w for w in pal[1:] if w.lower() not in _SUFIXOS]
+    return " ".join(cap(w) for w in [pal[0]] + fim[-1:])
+
+
+def _partes_curto(r):
+    if r.get("partes_curto"):
+        return r["partes_curto"]
+    cli = r.get("cliente") or (r.get("polo_passivo") if r.get("polo") == "reu" else r.get("polo_ativo"))
+    contra = r.get("parte_contraria") or (r.get("polo_ativo") if r.get("polo") == "reu" else r.get("polo_passivo"))
+    a, b = _curto(cli), _curto(contra)
+    return f"{a} x {b}" if a and b else (a or b or "")
+
+
+# (padrão na movimentação, estágio atual, próximo passo) — vale a primeira regra que casar, da mais recente para trás
+_ESTAGIOS = [
+    (r"arquivad|baixa definitiva", "Arquivado", "—"),
+    (r"acordo", "Acordo homologado", "Acompanhar o pagamento das parcelas"),
+    (r"alvar[aá]", "Alvará / levantamento de valores", "Aguardar o levantamento"),
+    (r"extin[cç][aã]o da execu|extinta a execu|execu[cç][aã]o extinta|pagamento do d[eé]bito", "Execução extinta (pago)", "Arquivar"),
+    (r"penhora|bloqueio|sisbajud|bacenjud|renajud|garantia do ju[ií]zo", "Execução: constrição de bens", "Aguardar embargos/impugnação ou levantamento"),
+    (r"embargos [àa] execu|impugna[cç][aã]o .*c[aá]lculo|impugna[cç][aã]o ao cumprimento", "Execução: embargos/impugnação", "Aguardar decisão"),
+    (r"homologa.*c[aá]lculo|homologa[cç][aã]o da liquida", "Cálculos homologados", "Pagar ou garantir a execução"),
+    (r"liquida[cç]|c[aá]lculos?", "Em liquidação", "Aguardar homologação dos cálculos"),
+    (r"cumprimento de senten|in[ií]cio da execu|execu[cç][aã]o", "Em execução", "Aguardar pagamento/garantia"),
+    (r"tr[aâ]nsit", "Trânsito em julgado", "Liquidação / execução"),
+    (r"recurso de revista|agravo de instrumento em recurso de revista|recurso especial|recurso extraordin", "Recurso a tribunal superior", "Aguardar admissibilidade/julgamento"),
+    (r"provimento|n[aã]o[- ]provimento|ac[oó]rd[aã]o|julgamento do recurso", "Recurso julgado (2º grau)", "Avaliar recurso / aguardar trânsito"),
+    (r"remetidos os autos|recurso ordin[aá]rio|apela[cç][aã]o|recurso inominado|agravo de peti", "Recurso interposto", "Aguardar julgamento do recurso"),
+    (r"embargos de declara", "Embargos de declaração", "Aguardar decisão dos embargos"),
+    (r"proced[eê]ncia em parte|procedente em parte", "Sentença: procedente em parte", "Avaliar recurso (prazo)"),
+    (r"improced[eê]ncia|improcedente", "Sentença: improcedente", "Aguardar recurso da parte contrária"),
+    (r"proced[eê]ncia|procedente", "Sentença: procedente", "Avaliar recurso (prazo)"),
+    (r"senten[cç]a|julgad", "Sentença proferida", "Avaliar recurso (prazo)"),
+    (r"conclus.*(julgamento|senten)", "Concluso para sentença", "Aguardar sentença"),
+    (r"encerrad[ao] a instru|raz[oõ]es finais", "Instrução encerrada", "Aguardar sentença"),
+    (r"per[ií]cia|laudo|perito", "Perícia", "Aguardar laudo / manifestar"),
+    (r"audi[eê]ncia.*(realizada|conduzida)", "Audiência realizada", "Aguardar próxima fase"),
+    (r"audi[eê]ncia.*(designada|redesignada|marcada)", "Audiência designada", "Aguardar audiência"),
+    (r"contesta[cç]|defesa", "Defesa apresentada", "Aguardar instrução"),
+    (r"cita[cç]|notifica[cç][aã]o inicial", "Citação", "Apresentar defesa"),
+    (r"distribu", "Ação distribuída", "Aguardar citação/audiência"),
+]
+
+
+def _estagio_auto(movs, ultima=None):
+    textos = [f"{m.get('nome') or ''} {m.get('complemento') or ''}" for m in movs] or ([ultima] if ultima else [])
+    for t in textos:
+        for pad, est, prox in _ESTAGIOS:
+            if re.search(pad, t, re.I):
+                return est, prox
+    return (ultima or ""), ""
 
 
 @app.route("/api/silenciados/<numero>", methods=["DELETE"])

@@ -392,14 +392,15 @@ const areaTag=a=>a==='trabalhista'?'<span class="tag trab">Trabalhista</span>':a
 function classePrazo(d){if(!d)return '';const hoje=new Date().toISOString().slice(0,10);if(d<hoje)return 'vencido';const am=new Date(Date.now()+2*864e5).toISOString().slice(0,10);return d<=am?'urg':''}
 function renderProcessos(){
   const t=($('busca').value||'').toLowerCase().replace(/[.\-]/g,'');
-  const l=processos.filter(p=>!t||[p.numero,p.cliente,p.parte_contraria,p.classe].join(' ').toLowerCase().replace(/[.\-]/g,'').includes(t));
+  const l=processos.filter(p=>!t||[p.numero,p.cliente,p.parte_contraria,p.partes_auto,p.classe].join(' ').toLowerCase().replace(/[.\-]/g,'').includes(t));
   if(!l.length){$('l-proc').innerHTML='<div class="vazio">Nenhum processo cadastrado ainda. Clique em “Cadastrar processo”.</div>';return}
-  $('l-proc').innerHTML=`<table><tr><th>Processo</th><th>Cliente</th><th>Área</th><th>Classe / órgão</th><th>Última movimentação</th><th>Valor da causa</th><th>Próx. prazo</th></tr>`+
-  l.map(p=>`<tr class="cl" onclick="verProcesso(${p.id})"><td class="mono">${esc(p.numero_formatado)}<div class="mut">${esc([p.tribunal,p.grau].filter(Boolean).join(' · '))}</div></td>
-   <td>${esc(p.cliente||'—')}<div class="mut">${p.polo==='autor'?'Autor':p.polo==='reu'?'Réu':''}${p.parte_contraria?' x '+esc(p.parte_contraria):''}</div></td>
-   <td>${areaTag(p.area)}</td><td>${esc(p.classe||'—')}<div class="mut">${esc(p.orgao||'')}</div></td>
-   <td>${esc(p.ultima_movimentacao||'—')}<div class="mut">${br(p.ultima_movimentacao_data)}</div></td>
-   <td>${brl(p.valor_causa)}${(()=>{const e=estadoFicha(p);return e.fim?'':'<div class="mut">⏳ robô</div>'})()}</td>
+  $('l-proc').innerHTML=`<table><tr><th>Processo</th><th>Partes</th><th>Área</th><th>Estágio atual</th><th>Próximo passo</th><th>Contingência</th><th>Próx. prazo</th></tr>`+
+  l.map(p=>`<tr class="cl" onclick="verProcesso(${p.id})"><td class="mono">${esc(p.numero_formatado)}</td>
+   <td><b>${esc(p.partes_auto||p.cliente||'—')}</b></td>
+   <td>${areaTag(p.area)}</td>
+   <td>${esc(p.estagio||p.estagio_auto||'—')}${p.ultima_movimentacao_data?`<div class="mut">${br(p.ultima_movimentacao_data)}</div>`:''}</td>
+   <td>${esc(p.proximo_passo||p.proximo_passo_auto||'—')}</td>
+   <td>${p.contingencia!=null?brl(p.contingencia):`<span class="mut">${p.n_pedidos?'sem risco':'sem pedidos'}</span>`}${(()=>{const e=estadoFicha(p);return e.fim?'':'<div class="mut">⏳ robô</div>'})()}<div class="mut">Provável + possível</div></td>
    <td class="${classePrazo(p.proximo_prazo)}">${br(p.proximo_prazo)}</td></tr>`).join('')+'</table>';
 }
 async function salvarProcesso(){
@@ -448,6 +449,11 @@ async function verProcesso(id,aviso){
      <div style="flex:0 0 115px"><label>Área</label><select id="e-area"><option value="trabalhista"${p.area==='trabalhista'?' selected':''}>Trabalhista</option><option value="civel"${p.area==='civel'?' selected':''}>Cível</option></select></div>
      <div style="flex:0 0 110px"><label>Situação</label><select id="e-sit">${['ativo','arquivado','encerrado'].map(s=>`<option${p.situacao===s?' selected':''}>${s}</option>`).join('')}</select></div>
     </div>
+    <div class="linha">
+     <div style="flex:1 1 160px"><label>Partes (nome curto)</label><input id="e-pc" placeholder="${esc(p.partes_auto||'Ex.: Meta x Roll Center')}" value="${esc(p.partes_curto||'')}"></div>
+     <div style="flex:1 1 180px"><label>Estágio atual</label><input id="e-est" placeholder="${esc(p.estagio_auto||'Ex.: Defesa apresentada')}" value="${esc(p.estagio||'')}"></div>
+     <div style="flex:1 1 180px"><label>Próximo passo</label><input id="e-prox" placeholder="${esc(p.proximo_passo_auto||'Ex.: Aguardar audiência')}" value="${esc(p.proximo_passo||'')}"></div>
+    </div>
     <div class="linha" style="align-items:flex-end">
      <div style="flex:1 1 300px"><label>Observações</label><input id="e-obs" value="${esc(p.observacoes||'')}"></div>
      <div style="padding-bottom:1px;display:flex;gap:6px"><button class="btn perigo peq" onclick="apagarProcesso(${p.id})">Excluir</button><button class="btn peq" onclick="salvarFicha(${p.id})">Salvar alterações</button></div>
@@ -466,7 +472,7 @@ async function verProcesso(id,aviso){
 async function salvarFicha(id){
   const v=$('e-valor').value.trim();
   try{await api('/api/processos/'+id,{method:'PATCH',body:{cliente:$('e-cli').value,polo:$('e-polo').value,area:$('e-area').value,parte_contraria:$('e-contra').value,
-    valor_causa:v?Number(v.replace(/\./g,'').replace(',','.')):null,situacao:$('e-sit').value,observacoes:$('e-obs').value}});
+    valor_causa:v?Number(v.replace(/\./g,'').replace(',','.')):null,situacao:$('e-sit').value,observacoes:$('e-obs').value,partes_curto:$('e-pc').value,estagio:$('e-est').value,proximo_passo:$('e-prox').value}});
     toast('Ficha salva.');await carregarProcessos();}catch(e){if(e.message!=='login')toast(e.message)}
 }
 async function atualizarDJ(id){toast('Atualizando a ficha…');try{const r=await api(`/api/processos/${id}/atualizar`,{method:'POST'});const p=processos.find(x=>x.id===id);const a2=p?await completarDjen(id,p.numero):null;const aviso=[r.aviso,a2].filter(Boolean).join(' ');await carregarProcessos();verProcesso(id,aviso);toast(aviso||'Ficha atualizada.')}catch(e){if(e.message!=='login')toast(e.message)}}
