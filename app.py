@@ -963,14 +963,13 @@ def receber_tecnojuris():
         numero = re.sub(r"\D", "", p.get("processo") or "")
         chave = "tj-" + (str(p.get("numero_tecnojuris") or "") or
                          hashlib.sha1((p.get("texto_bruto") or p.get("conteudo") or "").encode()).hexdigest()[:16])
-        r = db.q("SELECT chave FROM tj_publicacoes WHERE chave = ?", chave)
-        if r:
-            continue
-        db.q("INSERT INTO tj_publicacoes (chave, processo, disponibilizacao, publicacao, diario, orgao, tipo, comunicacao_id, "
-             "conteudo, recebido_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", chave, numero,
+        existe = db.one("SELECT importada FROM tj_publicacoes WHERE chave = ?", chave)
+        db.q("INSERT OR REPLACE INTO tj_publicacoes (chave, processo, disponibilizacao, publicacao, diario, orgao, tipo, comunicacao_id, "
+             "conteudo, recebido_em, importada) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", chave, numero,
              _iso_br(p.get("disponibilizacao")), _iso_br(p.get("publicacao")), p.get("diario"), p.get("orgao"),
-             p.get("tipo"), str(p.get("comunicacao_id") or "") or None, (p.get("conteudo") or "")[:8000], agora())
-        novas += 1
+             p.get("tipo"), str(p.get("comunicacao_id") or "") or None, (p.get("conteudo") or "")[:8000], agora(),
+             (existe or {}).get("importada") or 0)
+        novas += 0 if existe else 1
     db.q("INSERT OR REPLACE INTO config (chave, valor) VALUES ('tecnojuris_recebido_em', ?)", agora())
     return jsonify({"ok": True, "recebidas": len(itens), "novas": novas})
 
