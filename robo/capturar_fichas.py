@@ -194,57 +194,108 @@ def ficha_pje(page, numero):
 
 
 # ------------------------------------------------------------------ principal
-def main():
-    tok = token()
-    r = requests.get(f"{SERVIDOR}/api/robo/pendentes", headers=_hdr(tok), timeout=120)
-    if r.status_code == 401:
-        keyring.delete_password(config.SERVICO_KEYRING, "juridicosmart:token")
-        tok = parear()
-        r = requests.get(f"{SERVIDOR}/api/robo/pendentes", headers=_hdr(tok), timeout=120)
-    if not r.ok:
-        sys.exit(f"O site respondeu {r.status_code}: {r.text[:200]}")
-    pend = r.json()
-    print(f"{len(pend)} processo(s) para completar/atualizar.")
+def processar(pend, tok):
+    """Completa a ficha de cada processo da lista; falhas também são informadas ao site."""
     eproc1 = [p["numero"] for p in pend if p["numero"][13:16] == "821" and not p["numero"].endswith("7000")]
     eproc2 = [p["numero"] for p in pend if p["numero"][13:16] == "821" and p["numero"].endswith("7000")]
     pje = [p["numero"] for p in pend if p["numero"][13:16] == "504"]
     outros = [p["numero"] for p in pend if p["numero"] not in eproc1 + eproc2 + pje]
-    if outros:
-        print("Sem robô para estes tribunais ainda:", ", ".join(fmt_cnj(n) for n in outros))
     ok, falhas = 0, []
 
     def enviar(n, dados):
         nonlocal ok
         r = requests.post(f"{SERVIDOR}/api/robo/complemento", json={"numero": n, **dados}, headers=_hdr(tok), timeout=90)
-        print(f"  {fmt_cnj(n)}: valor {dados.get('valor_causa')} -> {r.status_code} {r.json().get('atualizados', '')}")
-        ok += r.ok
+        log(f"  {fmt_cnj(n)}: valor {dados.get('valor_causa')} -> {r.status_code}")
+        ok += r.ok and not dados.get("falha")
 
+    def falhou(n, motivo):
+        falhas.append(f"{fmt_cnj(n)} ({motivo})")
+        try:
+            enviar(n, {"falha": motivo})
+        except Exception:
+            pass
+
+    for n in outros:
+        falhou(n, "tribunal ainda não coberto pelo robô (ficha só com o Diário)")
     with sync_playwright() as pw:
         for sistema, lista in (("eproc", eproc1), ("eproc2g", eproc2)):
             if not lista:
                 continue
-            ctx, page, status = abrir_sessao_assistida(pw, sistema)
-            print(f"[{sistema}] {status}")
+            try:
+                ctx, page, status = abrir_sessao_assistida(pw, sistema)
+            except Exception as e:
+                for n in lista:
+                    falhou(n, f"login no {sistema} falhou: {str(e)[:80]}")
+                continue
+            log(f"[{sistema}] {status}")
             for n in lista:
                 try:
                     enviar(n, ficha_eproc(page, n))
                 except Exception as e:
-                    falhas.append(f"{fmt_cnj(n)} ({str(e)[:80]})")
+                    falhou(n, str(e)[:120])
             ctx.close()
         if pje:
             ctx, page = abrir_pje(pw)
             if not page:
-                falhas += [f"{fmt_cnj(n)} (sem login no PJe)" for n in pje]
+                for n in pje:
+                    falhou(n, "sem login no PJe (cartão/token da OAB)")
             else:
                 for n in pje:
                     try:
                         enviar(n, ficha_pje(page, n))
                     except Exception as e:
-                        falhas.append(f"{fmt_cnj(n)} ({str(e)[:80]})")
+                        falhou(n, str(e)[:120])
                 ctx.close()
-    print(f"\nFichas completadas: {ok}. Falhas: {len(falhas)}")
+    log(f"Fichas completadas: {ok}. Falhas: {len(falhas)}")
     for f in falhas:
-        print("  -", f)
+        log(f"  - {f}")
+
+
+def log(msg):
+    from datetime import datetime
+    linha = f"{datetime.now():%d/%m %H:%M:%S} {msg}"
+    print(linha, flush=True)
+    try:
+        with open(config.BASE / "logs" / "vigia.txt", "a", encoding="utf-8") as f:
+            f.write(linha + "\n")
+    except Exception:
+        pass
+
+
+def pendentes(tok, fila=False):
+    r = requests.get(f"{SERVIDOR}/api/robo/pendentes" + ("?fila=1" if fila else ""), headers=_hdr(tok), timeout=120)
+    if r.status_code == 401:
+        keyring.delete_password(config.SERVICO_KEYRING, "juridicosmart:token")
+        tok = parear()
+        r = requests.get(f"{SERVIDOR}/api/robo/pendentes" + ("?fila=1" if fila else ""), headers=_hdr(tok), timeout=120)
+    r.raise_for_status()
+    return r.json(), tok
+
+
+def vigiar():
+    """Fica ligado: a cada minuto avisa o site que está vivo e atende o botão Capturar."""
+    import time
+    tok = token()
+    log("Vigia ligado: atendendo o botão Capturar do JurídicoSmart.")
+    while True:
+        try:
+            requests.get(f"{SERVIDOR}/api/robo/status?vigia=1", headers=_hdr(tok), timeout=120)
+            pend, tok = pendentes(tok, fila=True)
+            if pend:
+                log(f"{len(pend)} processo(s) na fila de captura.")
+                processar(pend, tok)
+        except Exception as e:
+            log(f"[aviso] {str(e)[:150]}")
+        time.sleep(60)
+
+
+def main():
+    if "--vigiar" in sys.argv:
+        return vigiar()
+    tok = token()
+    pend, tok = pendentes(tok, fila="--fila" in sys.argv)
+    print(f"{len(pend)} processo(s) para completar/atualizar.")
+    processar(pend, tok)
 
 
 if __name__ == "__main__":

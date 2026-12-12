@@ -44,6 +44,10 @@ def agora():
     return datetime.now().isoformat(timespec="seconds")
 
 
+def agora_us():  # precisão de microssegundos para a fila de captura
+    return datetime.now().isoformat(timespec="microseconds")
+
+
 def erro(msg, code=400):
     return jsonify({"erro": msg}), code
 
@@ -124,9 +128,23 @@ def robo_parear():
                     "aprovar_em": request.host_url.rstrip("/") + "/parear?codigo=" + codigo})
 
 
+VIGIA = {"visto": None}
+
+
 @app.route("/api/robo/status")
 def robo_status():
-    return jsonify({"aprovado": _robo_ok()})
+    ok = _robo_ok()
+    if ok and request.args.get("vigia"):
+        VIGIA["visto"] = agora()
+    return jsonify({"aprovado": ok})
+
+
+@app.route("/api/robo/vigia")
+@login_requerido()
+def robo_vigia():
+    v = VIGIA["visto"]
+    vivo = bool(v) and datetime.fromisoformat(v) > datetime.now() - timedelta(minutes=3)
+    return jsonify({"vivo": vivo, "visto": v})
 
 
 @app.route("/parear")
@@ -230,8 +248,35 @@ def criar_processo():
          n, _cliente_id(d.get("cliente")), d.get("polo"), d.get("area") or info["area"], info["tribunal"],
          d.get("parte_contraria"), _num(d.get("valor_causa")), d.get("observacoes"), agora(), agora())
     pid = db.one("SELECT id FROM processos WHERE numero = ?", n)["id"]
+    db.q("UPDATE processos SET captura_solicitada_em = ? WHERE id = ?", agora_us(), pid)
     aviso = _atualizar_datajud(pid, n)
     return jsonify({"ok": True, "id": pid, "aviso": aviso})
+
+
+@app.route("/api/captura", methods=["POST"])
+@login_requerido()
+def captura_lote():
+    """Recebe vários números: cadastra os novos, pede ao robô a ficha completa de todos."""
+    d = request.json or {}
+    resultado = []
+    for bruto in (d.get("numeros") or [])[:300]:
+        try:
+            n = datajud.limpar_numero(bruto)
+            info = datajud.info_numero(n)
+        except ValueError as e:
+            resultado.append({"numero": bruto, "erro": str(e)})
+            continue
+        p = db.one("SELECT id FROM processos WHERE numero = ?", n)
+        novo = not p
+        if novo:
+            db.q("INSERT INTO processos (numero, area, tribunal, cliente_id, criado_em, atualizado_em) VALUES (?, ?, ?, ?, ?, ?)",
+                 n, info["area"], info["tribunal"], _cliente_id(d.get("cliente")), agora(), agora())
+            p = db.one("SELECT id FROM processos WHERE numero = ?", n)
+        db.q("UPDATE processos SET captura_solicitada_em = ? WHERE id = ?", agora_us(), p["id"])
+        robo = n[13] == "8" and n[14:16] == "21" or n[13] == "5" and n[14:16] == "04"
+        resultado.append({"numero": n, "numero_formatado": datajud.formatar(n), "id": p["id"], "novo": novo,
+                          "robo": robo, "tribunal": info["tribunal"]})
+    return jsonify({"itens": resultado})
 
 
 def _num(v):
@@ -389,6 +434,12 @@ def apagar_processo(pid):
 @login_requerido(permite_robo=True)
 def robo_pendentes():
     """Processos cuja ficha ainda não tem valor da causa vindo do próprio sistema do tribunal."""
+    if request.args.get("fila"):
+        rows = db.q("""SELECT p.id, p.numero, p.tribunal, p.sistema, p.grau FROM processos p
+                       WHERE p.captura_solicitada_em IS NOT NULL
+                         AND (p.captura_concluida_em IS NULL OR p.captura_concluida_em < p.captura_solicitada_em)
+                       ORDER BY p.captura_solicitada_em""")
+        return jsonify(rows)
     rows = db.q("""SELECT p.id, p.numero, p.tribunal, p.sistema, p.grau FROM processos p
                    WHERE p.situacao = 'ativo' AND (p.valor_causa IS NULL OR p.valor_causa_fonte LIKE 'DJEN%'
                           OR p.ultima_movimentacao_data IS NULL OR p.ultima_movimentacao_data < date('now', '-1 day'))
@@ -417,6 +468,8 @@ def robo_complemento():
               "data_ajuizamento", "ultima_movimentacao", "ultima_movimentacao_data"):
         if d.get(c):
             sets[c] = d[c]
+    sets["captura_concluida_em"] = agora_us()
+    sets["captura_erro"] = (d.get("falha") or "")[:300] or None
     if not p.get("parte_contraria") and p.get("polo"):
         contra = d.get("polo_passivo") if p["polo"] == "autor" else d.get("polo_ativo")
         if contra:

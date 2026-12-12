@@ -55,6 +55,7 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 <header>
   <h1>JurídicoSmart</h1>
   <nav>
+    <button data-aba="capturar" onclick="aba('capturar')">Capturar</button>
     <button data-aba="prazos" class="on" onclick="aba('prazos')">Prazos <span class="bdg" id="b-prazos">0</span></button>
     <button data-aba="processos" onclick="aba('processos')">Processos <span class="bdg" id="b-proc">0</span></button>
     <button data-aba="intimacoes" onclick="aba('intimacoes')">Intimações <span class="bdg" id="b-int">0</span></button>
@@ -62,6 +63,20 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
   <button class="sair" onclick="sair()">Sair</button>
 </header>
 <main>
+  <section id="s-capturar" style="display:none">
+    <div class="bar"><h2>Capturar processos</h2><span class="mut" id="vigia-st"></span></div>
+    <div class="int">
+      <div class="mut" style="margin-bottom:6px">Digite ou cole um ou vários números (de qualquer jeito: com ou sem pontos, um por linha, no meio de um texto) ou envie uma planilha (.xlsx, .csv, .txt). O sistema acha os números sozinho.</div>
+      <textarea id="cap-txt" rows="6" class="mono" placeholder="5281148-62.2024.8.21.0001&#10;0021140-17.2025.5.04.0022"></textarea>
+      <div class="bar" style="margin:10px 0 0">
+        <label class="btn sec" style="margin:0;color:var(--azul2)">Enviar planilha<input type="file" id="cap-arq" accept=".xlsx,.xls,.csv,.txt" style="display:none" onchange="lerPlanilha(this)"></label>
+        <span class="mut" id="cap-qtd"></span><span style="flex:1"></span>
+        <input id="cap-cli" list="dl-cli" placeholder="Cliente (opcional, para todos)" style="width:240px">
+        <button class="btn" id="cap-btn" onclick="capturar()">Capturar</button>
+      </div>
+    </div>
+    <div id="cap-res"></div>
+  </section>
   <section id="s-prazos">
     <div class="bar"><h2>Prazos em aberto</h2>
       <select id="fstatus" style="width:auto" onchange="carregarPrazos()"><option value="aberto">Em aberto</option><option value="cumprido">Cumpridos</option><option value="descartado">Descartados</option><option value="todos">Todos</option></select>
@@ -150,7 +165,8 @@ async function iniciar(){
 }
 function aba(a){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.aba===a));
-  ['prazos','processos','intimacoes'].forEach(s=>$('s-'+s).style.display=s===a?'':'none');
+  ['capturar','prazos','processos','intimacoes'].forEach(s=>$('s-'+s).style.display=s===a?'':'none');
+  if(a==='capturar')statusVigia();
 }
 
 /* ---------- DJEN pelo navegador (o Diário recusa servidores fora do Brasil) ---------- */
@@ -169,6 +185,64 @@ async function completarDjen(pid,numero){
   catch(e){if(e.message==='login')throw e;return 'Não consegui consultar o Diário agora ('+e.message+').'}
 }
 
+/* ---------- capturar ---------- */
+const RX_CNJ=/\b(\d{7})[-.\s]?(\d{2})[.\s]?(\d{4})[.\s]?(\d)[.\s]?(\d{2})[.\s]?(\d{4})\b/g;
+function extrairNumeros(t){const v=new Set();String(t||'').replace(RX_CNJ,(m,...g)=>{v.add(g.slice(0,6).join(''));return m});return [...v]}
+function contar(){const n=extrairNumeros($('cap-txt').value).length;$('cap-qtd').textContent=n?n+' número(s) encontrado(s)':''}
+document.addEventListener('input',e=>{if(e.target.id==='cap-txt')contar()});
+async function lerPlanilha(inp){
+  const f=inp.files[0];if(!f)return;let texto='';
+  if(/\.(xlsx|xls)$/i.test(f.name)){
+    if(!window.XLSX)await new Promise((ok,er)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';sc.onload=ok;sc.onerror=er;document.head.appendChild(sc)});
+    const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
+    wb.SheetNames.forEach(n=>{texto+=XLSX.utils.sheet_to_csv(wb.Sheets[n],{rawNumbers:false})+'\n'});
+  }else texto=await f.text();
+  const nums=extrairNumeros(texto);
+  $('cap-txt').value=[...new Set([...extrairNumeros($('cap-txt').value),...nums])].map(fmtNum).join('\n');
+  contar();toast(nums.length+' número(s) lidos de '+f.name);inp.value='';
+}
+let capLista=[],capTimer=null;
+async function capturar(){
+  const nums=extrairNumeros($('cap-txt').value);
+  if(!nums.length){toast('Nenhum número de processo encontrado.');return}
+  const b=$('cap-btn');b.disabled=true;b.textContent='Capturando…';
+  try{
+    const r=await api('/api/captura',{method:'POST',body:{numeros:nums,cliente:$('cap-cli').value}});
+    capLista=r.itens;renderCaptura();
+    for(const it of capLista.filter(i=>i.id)){
+      it.diario='buscando';renderCaptura();
+      const av=await completarDjen(it.id,it.numero);
+      it.diario=av?('⚠ '+av):'ok';renderCaptura();
+    }
+    await carregarProcessos();renderCaptura();
+    clearInterval(capTimer);capTimer=setInterval(async()=>{await carregarProcessos();renderCaptura();if(capLista.every(i=>!i.id||estadoFicha(proc(i.id)).fim))clearInterval(capTimer)},15000);
+    $('cap-txt').value='';contar();
+  }catch(e){if(e.message!=='login')toast(e.message)}
+  b.disabled=false;b.textContent='Capturar';
+}
+const proc=id=>processos.find(p=>p.id===id);
+function estadoFicha(p){
+  if(!p)return{t:'—',fim:false};
+  const robo=p.captura_concluida_em&&(!p.captura_solicitada_em||p.captura_concluida_em>=p.captura_solicitada_em);
+  if(p.captura_erro&&robo)return{t:'⚠ Robô: '+p.captura_erro,fim:true,c:'urg'};
+  if(robo)return{t:'✔ Ficha completa',fim:true,c:''};
+  if(p.captura_solicitada_em)return{t:'⏳ Aguardando o robô (eproc/PJe)',fim:false,c:'mut'};
+  return{t:'—',fim:true};
+}
+function renderCaptura(){
+  if(!capLista.length){$('cap-res').innerHTML='';return}
+  $('cap-res').innerHTML=`<table><tr><th>Processo</th><th>Cliente / partes</th><th>Diário</th><th>Ficha</th><th>Valor da causa</th></tr>`+capLista.map(i=>{
+    if(i.erro)return `<tr><td class="mono">${esc(i.numero)}</td><td colspan="4" class="vencido">${esc(i.erro)}</td></tr>`;
+    const p=proc(i.id)||{};const e=i.robo?estadoFicha(p):{t:'Só Diário (robô ainda não cobre '+esc(i.tribunal)+')',fim:true,c:'mut'};
+    return `<tr class="cl" onclick="verProcesso(${i.id})"><td class="mono">${esc(i.numero_formatado)}${i.novo?'':' <span class="tag">já existia</span>'}<div class="mut">${esc(p.orgao||i.tribunal||'')}</div></td>
+      <td>${esc(p.cliente||'—')}<div class="mut">${esc([p.polo_ativo,p.polo_passivo].filter(Boolean).join(' x '))}</div></td>
+      <td>${i.diario==='ok'?'✔':i.diario==='buscando'?'⏳':esc(i.diario||'⏳')}</td>
+      <td class="${e.c||''}">${esc(e.t)}</td><td>${brl(p.valor_causa)}</td></tr>`}).join('')+'</table>';
+}
+async function statusVigia(){
+  try{const v=await api('/api/robo/vigia');$('vigia-st').innerHTML=v.vivo?'🟢 Robô do notebook ligado':'🔴 Robô do notebook desligado — a ficha completa sai quando ele ligar'}catch(e){}
+}
+
 /* ---------- processos ---------- */
 async function carregarProcessos(){
   processos=await api('/api/processos');$('b-proc').textContent=processos.length;
@@ -182,11 +256,12 @@ function renderProcessos(){
   const t=($('busca').value||'').toLowerCase().replace(/[.\-]/g,'');
   const l=processos.filter(p=>!t||[p.numero,p.cliente,p.parte_contraria,p.classe].join(' ').toLowerCase().replace(/[.\-]/g,'').includes(t));
   if(!l.length){$('l-proc').innerHTML='<div class="vazio">Nenhum processo cadastrado ainda. Clique em “Cadastrar processo”.</div>';return}
-  $('l-proc').innerHTML=`<table><tr><th>Processo</th><th>Cliente</th><th>Área</th><th>Classe / órgão</th><th>Última movimentação</th><th>Próx. prazo</th></tr>`+
+  $('l-proc').innerHTML=`<table><tr><th>Processo</th><th>Cliente</th><th>Área</th><th>Classe / órgão</th><th>Última movimentação</th><th>Valor da causa</th><th>Próx. prazo</th></tr>`+
   l.map(p=>`<tr class="cl" onclick="verProcesso(${p.id})"><td class="mono">${esc(p.numero_formatado)}<div class="mut">${esc([p.tribunal,p.grau].filter(Boolean).join(' · '))}</div></td>
    <td>${esc(p.cliente||'—')}<div class="mut">${p.polo==='autor'?'Autor':p.polo==='reu'?'Réu':''}${p.parte_contraria?' x '+esc(p.parte_contraria):''}</div></td>
    <td>${areaTag(p.area)}</td><td>${esc(p.classe||'—')}<div class="mut">${esc(p.orgao||'')}</div></td>
    <td>${esc(p.ultima_movimentacao||'—')}<div class="mut">${br(p.ultima_movimentacao_data)}</div></td>
+   <td>${brl(p.valor_causa)}${(()=>{const e=estadoFicha(p);return e.fim?'':'<div class="mut">⏳ robô</div>'})()}</td>
    <td class="${classePrazo(p.proximo_prazo)}">${br(p.proximo_prazo)}</td></tr>`).join('')+'</table>';
 }
 async function salvarProcesso(){

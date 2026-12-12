@@ -118,6 +118,9 @@ SCHEMA = [
         outros_participantes TEXT,
         advogados TEXT,
         djen_atualizado_em TEXT,
+        captura_solicitada_em TEXT,
+        captura_concluida_em TEXT,
+        captura_erro TEXT,
         valor_causa REAL,
         valor_causa_fonte TEXT,               -- de onde veio (DJEN, eproc, PJe, manual)
         situacao TEXT DEFAULT 'ativo',        -- ativo | arquivado | encerrado
@@ -174,7 +177,7 @@ SCHEMA = [
 # colunas acrescentadas depois da criação (bancos antigos recebem via ALTER TABLE)
 MIGRACOES = [("processos", c) for c in
              ("polo_ativo", "polo_passivo", "outros_participantes", "advogados", "djen_atualizado_em",
-              "valor_causa_fonte")]
+              "valor_causa_fonte", "captura_solicitada_em", "captura_concluida_em", "captura_erro")]
 
 
 def init_db():
