@@ -22,6 +22,7 @@ from flask import Flask, jsonify, request, send_from_directory, session
 import datajud
 import db
 import djen
+import intimacoes as intim
 import pedidos as ped
 import prazos as calc
 
@@ -151,6 +152,14 @@ def robo_vigia():
 @app.route("/parear")
 def pagina_parear():
     codigo = re.sub(r"[^A-Z0-9]", "", (request.args.get("codigo") or "").upper())[:6]
+    if not codigo and session.get("usuario"):
+        limite = (datetime.now() - timedelta(minutes=30)).isoformat(timespec="seconds")
+        pend = db.q("SELECT codigo, dispositivo, criado_em FROM robo_tokens WHERE aprovado = 0 AND criado_em > ? "
+                    "ORDER BY criado_em DESC", limite)
+        itens = "".join(f"<li><a href='/parear?codigo={x['codigo']}'>{x['dispositivo'] or 'robô'} — código {x['codigo']} "
+                        f"({x['criado_em'][11:16]})</a></li>" for x in pend) or "<li>Nenhum pedido pendente.</li>"
+        return (f"<!DOCTYPE html><html lang='pt-BR'><meta charset='utf-8'><title>Parear</title><body style='font-family:system-ui;"
+                f"max-width:520px;margin:12vh auto'><h2>Pedidos de autorização</h2><ul>{itens}</ul></body></html>")
     p = db.one("SELECT dispositivo, aprovado, criado_em FROM robo_tokens WHERE codigo = ? ORDER BY criado_em DESC",
                codigo) if codigo else None
     if not session.get("usuario"):
@@ -613,16 +622,52 @@ def robo_inicial():
 
 
 # ---------------------------------------------------------------- prazos
+def _tipo(tid):
+    return db.one("SELECT * FROM tipos_ato WHERE id = ?", tid) if tid else None
+
+
 def _validar_prazo(d):
+    t = _tipo(d.get("tipo_id"))
+    if d.get("tipo_id") and not t:
+        raise ValueError("Tipo de ato não cadastrado.")
+    if t:
+        d["descricao"] = t["nome"]
+        if t["audiencia"]:
+            if not d.get("evento"):
+                raise ValueError("Informe a data da audiência/perícia.")
+            ev = d["evento"][:10]
+            return 0, "uteis", {"vencimento": ev, "vencimento_portal": None, "prazo_interno": ev}
+        if d.get("dias") in (None, ""):
+            d["dias"] = t["dias"]
+        d.setdefault("contagem", t["contagem"])
     if not d.get("descricao"):
-        raise ValueError("Informe a descrição do prazo (ex.: Contestação, Recurso Ordinário).")
+        raise ValueError("Escolha o tipo de ato.")
     if not d.get("data_publicacao"):
-        raise ValueError("Informe a data de publicação no Diário (TecnoJuris).")
+        raise ValueError("Informe a data de publicação no Diário.")
     dias = int(d.get("dias") or 0)
     contagem = d.get("contagem") or "uteis"
     if contagem not in ("uteis", "corridos"):
         raise ValueError("Contagem inválida.")
+    if dias == 0:  # ciência, sem prazo
+        pub = d["data_publicacao"][:10]
+        return 0, contagem, {"vencimento": pub, "vencimento_portal": None, "prazo_interno": pub}
     return dias, contagem, calc.calcular(d["data_publicacao"], dias, contagem, d.get("data_portal") or None)
+
+
+def _inserir_prazo(d):
+    dias, contagem, r = _validar_prazo(d)
+    t = _tipo(d.get("tipo_id"))
+    db.q("""INSERT INTO prazos (processo_id, descricao, dias, contagem, data_publicacao, vencimento, data_portal,
+              vencimento_portal, prazo_interno, intimacao_id, observacoes, tipo_id, instancia, hora, endereco,
+              link_audiencia, evento, criado_em, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+         d.get("processo_id") or None, d["descricao"], dias, contagem,
+         (d.get("data_publicacao") or r["vencimento"])[:10], r["vencimento"], d.get("data_portal") or None,
+         r["vencimento_portal"], r["prazo_interno"], d.get("intimacao_id"), d.get("observacoes"),
+         t["id"] if t else None, t["instancia"] if t else None, d.get("hora") or None, d.get("endereco") or None,
+         d.get("link_audiencia") or None, (d.get("evento") or "")[:10] or None, agora(), agora())
+    zid = db.one("SELECT MAX(id) AS id FROM prazos")["id"]
+    return zid, r
 
 
 @app.route("/api/prazos/calcular", methods=["POST"])
@@ -639,7 +684,8 @@ def calcular_prazo():
 @login_requerido()
 def listar_prazos():
     status = request.args.get("status", "aberto")
-    sql = """SELECT pz.*, p.numero, p.area, c.nome AS cliente FROM prazos pz
+    sql = """SELECT pz.*, p.numero, p.area, p.orgao, c.nome AS cliente, t.audiencia AS eh_audiencia FROM prazos pz
+             LEFT JOIN tipos_ato t ON t.id = pz.tipo_id
              LEFT JOIN processos p ON p.id = pz.processo_id LEFT JOIN clientes c ON c.id = p.cliente_id"""
     rows = db.q(sql + " WHERE pz.status = ? ORDER BY pz.prazo_interno", status) if status != "todos" \
         else db.q(sql + " ORDER BY pz.prazo_interno DESC")
@@ -653,18 +699,12 @@ def listar_prazos():
 def criar_prazo():
     d = request.json or {}
     try:
-        dias, contagem, r = _validar_prazo(d)
+        zid, r = _inserir_prazo(d)
     except (ValueError, TypeError) as e:
         return erro(str(e))
-    db.q("""INSERT INTO prazos (processo_id, descricao, dias, contagem, data_publicacao, vencimento, data_portal,
-              vencimento_portal, prazo_interno, intimacao_id, observacoes, criado_em, atualizado_em)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-         d.get("processo_id") or None, d["descricao"], dias, contagem, d["data_publicacao"][:10], r["vencimento"],
-         (d.get("data_portal") or None), r["vencimento_portal"], r["prazo_interno"], d.get("intimacao_id"),
-         d.get("observacoes"), agora(), agora())
     if d.get("intimacao_id"):
-        db.q("UPDATE intimacoes SET status = 'confirmada' WHERE id = ?", d["intimacao_id"])
-    return jsonify({"ok": True, **r})
+        db.q("UPDATE intimacoes SET status = 'confirmada', prazo_id = ? WHERE id = ?", zid, d["intimacao_id"])
+    return jsonify({"ok": True, "id": zid, **r})
 
 
 @app.route("/api/prazos/<int:zid>", methods=["PATCH"])
@@ -684,17 +724,89 @@ def apagar_prazo(zid):
     return jsonify({"ok": True})
 
 
-# ---------------------------------------------------------------- intimações (robô)
+# ---------------------------------------------------------------- tipos de ato
+@app.route("/api/tipos")
+@login_requerido()
+def listar_tipos():
+    return jsonify(db.q("SELECT * FROM tipos_ato WHERE ativo = 1 ORDER BY nome"))
+
+
+@app.route("/api/tipos", methods=["POST"])
+@login_requerido()
+def criar_tipo():
+    d = request.json or {}
+    nome = re.sub(r"\s+", " ", (d.get("nome") or "")).strip()
+    if len(nome) < 3:
+        return erro("Dê um nome ao tipo de ato.")
+    if db.one("SELECT id FROM tipos_ato WHERE lower(nome) = lower(?)", nome):
+        return erro("Esse tipo já existe.")
+    inst = d.get("instancia")
+    db.q("INSERT INTO tipos_ato (nome, dias, contagem, area, instancia, audiencia, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
+         nome, int(d.get("dias") or 0), d.get("contagem") or "uteis", d.get("area") or "ambas",
+         int(inst) if str(inst or "") in ("2", "3") else None, 1 if d.get("audiencia") else 0, agora())
+    return jsonify(db.one("SELECT * FROM tipos_ato WHERE nome = ?", nome))
+
+
+# ---------------------------------------------------------------- intimações (Diário Nacional)
+def _salvar_intimacoes_djen(itens):
+    tipos = {t["nome"]: t for t in db.q("SELECT * FROM tipos_ato")}
+    existentes = set()
+    novas = 0
+    for raw in itens:
+        try:
+            numero = re.sub(r"\D", "", raw.get("numero_processo") or "")
+            proc = db.one("SELECT id, area, polo FROM processos WHERE numero = ?", numero) if numero else None
+            f = intim.formatar(raw, area=(proc or {}).get("area"), polo=(proc or {}).get("polo"))
+        except Exception:
+            continue
+        if f["id"] in existentes or db.one("SELECT id FROM intimacoes WHERE id = ?", f["id"]):
+            existentes.add(f["id"])
+            continue
+        existentes.add(f["id"])
+        t = tipos.get(f["sugestao"]["tipo"])
+        f["sugestao"]["tipo_id"] = t["id"] if t else None
+        f["sugestao"]["dias"] = f["sugestao"]["dias_texto"] if f["sugestao"]["dias_texto"] is not None else (t or {}).get("dias")
+        if not f["sugestao"].get("endereco") and f.get("orgao"):
+            o = db.one("SELECT endereco FROM orgaos WHERE nome = ?", f["orgao"])
+            f["sugestao"]["endereco"] = (o or {}).get("endereco")
+        f["processo_id"] = (proc or {}).get("id")
+        db.q("INSERT OR IGNORE INTO intimacoes (id, dados, status, criado_em, processo, disponibilizacao) "
+             "VALUES (?, ?, 'pendente', ?, ?, ?)", f["id"], json.dumps(f, ensure_ascii=False), agora(),
+             f["processo"], f["disponibilizacao"])
+        novas += 1
+    return novas
+
+
+@app.route("/api/djen/intimacoes", methods=["POST"])
+@login_requerido(permite_robo=True)
+def receber_intimacoes_djen():
+    """O navegador (ou o robô) consulta o Diário pela OAB e manda os itens brutos."""
+    itens = (request.json or {}).get("itens") or []
+    novas = _salvar_intimacoes_djen(itens)
+    return jsonify({"ok": True, "recebidas": len(itens), "novas": novas})
+
+
 @app.route("/api/intimacoes")
 @login_requerido()
 def listar_intimacoes():
+    status = request.args.get("status", "pendente")
+    rows = db.q("SELECT id, dados, status, prazo_id FROM intimacoes WHERE status = ? ORDER BY disponibilizacao DESC, criado_em DESC",
+                status) if status != "todas" else db.q("SELECT id, dados, status, prazo_id FROM intimacoes "
+                                                        "WHERE status != 'apagada' ORDER BY disponibilizacao DESC, criado_em DESC LIMIT 300")
+    procs = {p["numero"]: p for p in db.q("SELECT p.id, p.numero, p.polo, c.nome AS cliente FROM processos p "
+                                          "LEFT JOIN clientes c ON c.id = p.cliente_id")}
     out = []
-    for row in db.q("SELECT dados, status FROM intimacoes WHERE status != 'apagada' ORDER BY criado_em DESC"):
+    for row in rows:
         try:
             item = json.loads(row["dados"])
         except (TypeError, ValueError):
             item = {}
+        item["id"] = row["id"]
         item["status"] = row["status"]
+        item["prazo_id"] = row["prazo_id"]
+        p = procs.get(re.sub(r"\D", "", str(item.get("processo") or "")))
+        item["processo_id"] = (p or {}).get("id")
+        item["cliente"] = (p or {}).get("cliente")
         out.append(item)
     return jsonify(out)
 
@@ -702,19 +814,164 @@ def listar_intimacoes():
 @app.route("/api/intimacoes", methods=["POST"])
 @login_requerido(permite_robo=True)
 def salvar_intimacao():
+    """Compatibilidade com o robô antigo (formato próprio)."""
     d = request.json or {}
     if not d.get("id"):
         return erro("Intimação sem id.")
-    db.q("INSERT OR REPLACE INTO intimacoes (id, dados, status, criado_em) VALUES (?, ?, ?, ?)",
-         str(d["id"]), json.dumps(d, ensure_ascii=False), d.get("status", "pendente"), agora())
+    db.q("INSERT OR IGNORE INTO intimacoes (id, dados, status, criado_em, processo, disponibilizacao) VALUES (?, ?, ?, ?, ?, ?)",
+         str(d["id"]), json.dumps(d, ensure_ascii=False), d.get("status", "pendente"), agora(),
+         re.sub(r"\D", "", str(d.get("processo") or "")), d.get("publicacao"))
     return jsonify({"ok": True})
+
+
+def _ficha_da_intimacao(item, cliente=None, polo=None):
+    """Cadastra (ou completa) o processo da intimação; o robô entra na fila para a ficha completa."""
+    numero = re.sub(r"\D", "", str(item.get("processo") or ""))
+    if len(numero) != 20:
+        return None
+    p = db.one("SELECT id, cliente_id, polo FROM processos WHERE numero = ?", numero)
+    if not p:
+        info = datajud.info_numero(numero)
+        db.q("INSERT INTO processos (numero, area, tribunal, orgao, classe, criado_em, atualizado_em, captura_solicitada_em) "
+             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", numero, info["area"], info["tribunal"], item.get("orgao"),
+             item.get("classe"), agora(), agora(), agora_us())
+        p = db.one("SELECT id, cliente_id, polo FROM processos WHERE numero = ?", numero)
+    sets, args = [], []
+    if cliente:
+        sets.append("cliente_id = ?"); args.append(_cliente_id(cliente))
+    if polo in ("autor", "reu"):
+        sets.append("polo = ?"); args.append(polo)
+        contra = [x["nome"] for x in item.get("partes") or []
+                  if djen._polo(str(x.get("papel", "")).upper()) == ("passivo" if polo == "autor" else "ativo")]
+        if contra:
+            sets.append("parte_contraria = COALESCE(parte_contraria, ?)"); args.append(contra[0])
+    if sets:
+        db.q(f"UPDATE processos SET {', '.join(sets)}, atualizado_em = ? WHERE id = ?", *args, agora(), p["id"])
+    return p["id"]
+
+
+@app.route("/api/intimacoes/<iid>/ficha", methods=["POST"])
+@login_requerido()
+def ficha_da_intimacao(iid):
+    d = request.json or {}
+    row = db.one("SELECT dados FROM intimacoes WHERE id = ?", iid)
+    if not row:
+        return erro("Intimação não encontrada.", 404)
+    item = json.loads(row["dados"])
+    pid = _ficha_da_intimacao(item, d.get("cliente"), d.get("polo"))
+    if not pid:
+        return erro("A intimação não traz um número de processo válido.")
+    return jsonify({"ok": True, "processo_id": pid, "numero": re.sub(r"\D", "", item.get("processo") or "")})
+
+
+@app.route("/api/intimacoes/<iid>/confirmar", methods=["POST"])
+@login_requerido()
+def confirmar_intimacao(iid):
+    """Confirma o tratamento: cadastra o processo (se preciso) e cria o prazo/audiência."""
+    d = request.json or {}
+    row = db.one("SELECT dados, status FROM intimacoes WHERE id = ?", iid)
+    if not row:
+        return erro("Intimação não encontrada.", 404)
+    item = json.loads(row["dados"])
+    pid = _ficha_da_intimacao(item, d.get("cliente"), d.get("polo"))
+    if d.get("endereco") and item.get("orgao"):
+        db.q("INSERT OR REPLACE INTO orgaos (nome, endereco, atualizado_em) VALUES (?, ?, ?)",
+             item["orgao"], d["endereco"], agora())
+    dados = {**d, "processo_id": pid, "intimacao_id": iid,
+             "data_publicacao": d.get("data_publicacao") or item.get("publicacao")}
+    try:
+        zid, r = _inserir_prazo(dados)
+    except (ValueError, TypeError) as e:
+        return erro(str(e))
+    db.q("UPDATE intimacoes SET status = 'confirmada', prazo_id = ? WHERE id = ?", zid, iid)
+    return jsonify({"ok": True, "prazo_id": zid, "processo_id": pid, **r})
 
 
 @app.route("/api/intimacoes/<iid>/status", methods=["PATCH"])
 @login_requerido()
 def status_intimacao(iid):
-    db.q("UPDATE intimacoes SET status = ? WHERE id = ?", (request.json or {}).get("status", "pendente"), iid)
+    st = (request.json or {}).get("status", "pendente")
+    if st not in ("pendente", "descartada", "confirmada", "apagada"):
+        return erro("Status inválido.")
+    db.q("UPDATE intimacoes SET status = ? WHERE id = ?", st, iid)
     return jsonify({"ok": True})
+
+
+@app.route("/api/orgaos")
+@login_requerido()
+def listar_orgaos():
+    return jsonify(db.q("SELECT * FROM orgaos ORDER BY nome"))
+
+
+# ---------------------------------------------------------------- agenda (Google Agenda)
+def _agenda_token():
+    return hmac.new(app.config["SECRET_KEY"].encode(), b"agenda", hashlib.sha256).hexdigest()[:32]
+
+
+def _eventos_agenda():
+    rows = db.q("""SELECT pz.*, p.numero, p.orgao, p.parte_contraria, c.nome AS cliente, t.audiencia AS eh_audiencia
+                   FROM prazos pz LEFT JOIN processos p ON p.id = pz.processo_id
+                   LEFT JOIN clientes c ON c.id = p.cliente_id LEFT JOIN tipos_ato t ON t.id = pz.tipo_id
+                   WHERE pz.status = 'aberto'""")
+    evs = []
+    for z in rows:
+        num = datajud.formatar(z.get("numero")) if z.get("numero") else ""
+        quem = z.get("cliente") or ""
+        if z.get("eh_audiencia"):
+            titulo = f"{z['descricao']} — {quem or num}".strip(" —")
+        else:
+            titulo = f"PRAZO: {z['descricao']} — {quem or num}".strip(" —")
+        desc = [f"Processo: {num}" if num else "Sem processo vinculado",
+                f"Cliente: {quem}" if quem else "", f"Parte contrária: {z.get('parte_contraria')}" if z.get("parte_contraria") else "",
+                f"Órgão: {z.get('orgao')}" if z.get("orgao") else "",
+                f"Vencimento: {z['vencimento']}" + (f" (portal: {z['vencimento_portal']})" if z.get("vencimento_portal") else ""),
+                f"Publicação: {z['data_publicacao']}" if z.get("data_publicacao") else "",
+                f"Link da audiência: {z['link_audiencia']}" if z.get("link_audiencia") else "",
+                f"Obs.: {z['observacoes']}" if z.get("observacoes") else "", "JurídicoSmart"]
+        evs.append({"id": f"js-prazo-{z['id']}", "titulo": titulo, "data": z["prazo_interno"],
+                    "hora": z.get("hora") if z.get("eh_audiencia") else None,
+                    "local": z.get("endereco") or (z.get("orgao") if z.get("eh_audiencia") else None),
+                    "descricao": "\n".join(x for x in desc if x), "atualizado_em": z.get("atualizado_em")})
+    return evs
+
+
+@app.route("/api/agenda/link")
+@login_requerido()
+def agenda_link():
+    base = request.host_url.rstrip("/")
+    k = _agenda_token()
+    return jsonify({"json": f"{base}/api/agenda/feed?k={k}", "ics": f"{base}/agenda.ics?k={k}"})
+
+
+@app.route("/api/agenda/feed")
+def agenda_feed():
+    if not (_robo_ok() or hmac.compare_digest(request.args.get("k", ""), _agenda_token())):
+        return erro("Acesso negado.", 403)
+    return jsonify({"eventos": _eventos_agenda(), "gerado_em": agora()})
+
+
+@app.route("/agenda.ics")
+def agenda_ics():
+    if not hmac.compare_digest(request.args.get("k", ""), _agenda_token()):
+        return erro("Acesso negado.", 403)
+    esc_ = lambda t: (t or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+    linhas = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//JuridicoSmart//PT-BR", "X-WR-CALNAME:JurídicoSmart",
+              "X-WR-TIMEZONE:America/Sao_Paulo"]
+    for e in _eventos_agenda():
+        d = e["data"].replace("-", "")
+        linhas += ["BEGIN:VEVENT", f"UID:{e['id']}@juridicosmart", f"SUMMARY:{esc_(e['titulo'])}",
+                   f"DESCRIPTION:{esc_(e['descricao'])}"]
+        if e["hora"]:
+            h = e["hora"].replace(":", "")
+            fimh = f"{(int(h[:2]) + 1) % 24:02d}{h[2:]}"
+            linhas += [f"DTSTART;TZID=America/Sao_Paulo:{d}T{h}00", f"DTEND;TZID=America/Sao_Paulo:{d}T{fimh}00"]
+        else:
+            linhas += [f"DTSTART;VALUE=DATE:{d}"]
+        if e["local"]:
+            linhas.append(f"LOCATION:{esc_(e['local'])}")
+        linhas.append("END:VEVENT")
+    linhas.append("END:VCALENDAR")
+    return app.response_class("\r\n".join(linhas), mimetype="text/calendar")
 
 
 db.init_db()

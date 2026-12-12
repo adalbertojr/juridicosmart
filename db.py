@@ -150,6 +150,20 @@ SCHEMA = [
         texto TEXT,
         link TEXT,
         destinatarios TEXT)""",
+    """CREATE TABLE IF NOT EXISTS tipos_ato (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nome TEXT NOT NULL UNIQUE,
+        dias INTEGER DEFAULT 0,
+        contagem TEXT DEFAULT 'uteis',
+        area TEXT DEFAULT 'ambas',            -- trabalhista | civel | ambas
+        instancia INTEGER,                    -- 2 = leva ao 2º grau, 3 = leva ao 3º grau
+        audiencia INTEGER DEFAULT 0,          -- 1 = evento com data/hora/local (audiência, perícia)
+        ativo INTEGER DEFAULT 1,
+        criado_em TEXT)""",
+    """CREATE TABLE IF NOT EXISTS orgaos (
+        nome TEXT PRIMARY KEY,
+        endereco TEXT,
+        atualizado_em TEXT)""",
     """CREATE TABLE IF NOT EXISTS iniciais (
         processo_id INTEGER PRIMARY KEY,
         texto TEXT,
@@ -195,6 +209,8 @@ SCHEMA = [
 
 
 # colunas acrescentadas depois da criação (bancos antigos recebem via ALTER TABLE)
+MIGRACOES_PRAZOS = ["tipo_id", "instancia", "hora", "endereco", "link_audiencia", "evento"]
+MIGRACOES_INTIM = ["processo", "disponibilizacao", "prazo_id"]
 MIGRACOES = [("processos", c) for c in
              ("polo_ativo", "polo_passivo", "outros_participantes", "advogados", "djen_atualizado_em",
               "valor_causa_fonte", "captura_solicitada_em", "captura_concluida_em", "captura_erro", "inicial_solicitada_em")]
@@ -202,7 +218,14 @@ MIGRACOES = [("processos", c) for c in
 
 def init_db():
     batch([(s, ()) for s in SCHEMA])
-    cols = {r["name"] for r in q("PRAGMA table_info(processos)")}
-    for tabela, col in MIGRACOES:
-        if col not in cols:
-            q(f"ALTER TABLE {tabela} ADD COLUMN {col} TEXT")
+    for tabela, lista in (("processos", [c for _, c in MIGRACOES]), ("prazos", MIGRACOES_PRAZOS),
+                          ("intimacoes", MIGRACOES_INTIM)):
+        cols = {r["name"] for r in q(f"PRAGMA table_info({tabela})")}
+        for col in lista:
+            if col not in cols:
+                q(f"ALTER TABLE {tabela} ADD COLUMN {col} TEXT")
+    from intimacoes import TIPOS_PADRAO
+    from datetime import datetime
+    batch([("INSERT OR IGNORE INTO tipos_ato (nome, dias, contagem, area, instancia, audiencia, criado_em) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)", [n, d, c, a, i, au, datetime.now().isoformat(timespec="seconds")])
+           for n, d, c, a, i, au in TIPOS_PADRAO])
