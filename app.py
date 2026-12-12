@@ -714,10 +714,29 @@ def criar_prazo():
 @login_requerido()
 def editar_prazo(zid):
     d = request.json or {}
-    if d.get("status") not in ("aberto", "cumprido", "descartado"):
-        return erro("Status inválido.")
-    db.q("UPDATE prazos SET status = ?, atualizado_em = ? WHERE id = ?", d["status"], agora(), zid)
-    return jsonify({"ok": True})
+    if set(d) == {"status"}:
+        if d.get("status") not in ("aberto", "cumprido", "descartado"):
+            return erro("Status inválido.")
+        db.q("UPDATE prazos SET status = ?, atualizado_em = ? WHERE id = ?", d["status"], agora(), zid)
+        return jsonify({"ok": True})
+    if not db.one("SELECT id FROM prazos WHERE id = ?", zid):
+        return erro("Prazo não encontrado.", 404)
+    try:  # edição completa: mesmas regras do cadastro
+        dias, contagem, r = _validar_prazo(d)
+    except (ValueError, TypeError) as e:
+        return erro(str(e))
+    for campo, chave in (("vencimento_manual", "vencimento"), ("interno_manual", "prazo_interno")):
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(d.get(campo) or "")):
+            r[chave] = d[campo]
+    t = _tipo(d.get("tipo_id"))
+    db.q("""UPDATE prazos SET processo_id = ?, descricao = ?, dias = ?, contagem = ?, data_publicacao = ?, vencimento = ?,
+              data_portal = ?, vencimento_portal = ?, prazo_interno = ?, observacoes = ?, tipo_id = ?, instancia = ?,
+              hora = ?, endereco = ?, link_audiencia = ?, evento = ?, atualizado_em = ? WHERE id = ?""",
+         d.get("processo_id") or None, d["descricao"], dias, contagem, (d.get("data_publicacao") or r["vencimento"])[:10],
+         r["vencimento"], d.get("data_portal") or None, r["vencimento_portal"], r["prazo_interno"], d.get("observacoes"),
+         t["id"] if t else None, t["instancia"] if t else None, d.get("hora") or None, d.get("endereco") or None,
+         d.get("link_audiencia") or None, (d.get("evento") or "")[:10] or None, agora(), zid)
+    return jsonify({"ok": True, "id": zid, **r})
 
 
 @app.route("/api/prazos/<int:zid>", methods=["DELETE"])

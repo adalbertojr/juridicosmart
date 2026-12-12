@@ -140,7 +140,7 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 
 <!-- novo prazo -->
 <div class="fundo" id="m-prazo"><div class="caixa">
-  <h3>Novo prazo</h3><div class="mut">Conta pela publicação no Diário, só em dias úteis (sem sábado, domingo e o recesso de 20/12 a 20/01). Clique nas datas para ajustar no calendário.</div>
+  <h3 id="z-titulo">Novo prazo</h3><div class="mut">Conta pela publicação no Diário, só em dias úteis (sem sábado, domingo e o recesso de 20/12 a 20/01). Clique nas datas para ajustar no calendário.</div>
   <label>Processo</label><select id="z-proc" onchange="mostrarPortal()"></select>
   <label>Tipo de ato <a href="#" onclick="novoTipo('z-tipo');return false" style="float:right">+ novo tipo</a></label>
   <input id="z-tipo" list="dl-tipos" placeholder="Digite e escolha da lista" oninput="tipoEscolhido('z')" autocomplete="off"><div id="z-tipo-erro" class="vencido" style="font-size:12px"></div>
@@ -363,7 +363,7 @@ async function atualizarDiarioSozinho(){
 async function verProcesso(id,aviso){
   fichaAtual=id;let p=await api('/api/processos/'+id);
   if(velho(p.djen_atualizado_em,12)){await completarDjen(id,p.numero);p=await api('/api/processos/'+id)}
-  const c=$('ficha-corpo');
+  fichaPrazos=p.prazos||[];const c=$('ficha-corpo');
   c.innerHTML=`<div class="bar"><h2 class="mono">${esc(p.numero_formatado)}</h2>${areaTag(p.area)}
     <button class="btn sec peq" onclick="atualizarDJ(${p.id})">Atualizar ficha</button><button class="btn sec peq" onclick="fechar('m-ficha')">Fechar</button></div>
    ${aviso?`<div class="aviso">${esc(aviso)}</div>`:''}
@@ -471,12 +471,23 @@ function tabPrazos(l,comProc){
    <td class="${z.status==='aberto'?classePrazo(z.prazo_interno):''}">${br(z.prazo_interno)}</td>
    <td>${br(z.vencimento)}${z.vencimento_portal?`<div class="mut">portal: ${br(z.vencimento_portal)}</div>`:''}</td>
    ${comProc?`<td>${z.processo_id?`<a href="#" onclick="verProcesso(${z.processo_id});return false" class="mono">${esc(z.numero_formatado)}</a>`:'—'}<div class="mut">${esc(z.cliente||'')}</div></td>`:''}
-   <td>${esc(z.descricao)}<div class="mut">${z.dias} dias ${z.contagem==='uteis'?'úteis':'corridos'}${z.observacoes?' · '+esc(z.observacoes):''}</div></td>
+   <td>${esc(z.descricao)}<div class="mut">${z.dias?z.dias+' dias '+(z.contagem==='uteis'?'úteis':'corridos'):''}${z.dias&&z.observacoes?' · ':''}${esc(z.observacoes||'')}</div></td>
    <td>${br(z.data_publicacao)}${z.data_portal?`<div class="mut">portal: ${br(z.data_portal)}</div>`:''}</td>
-   <td style="white-space:nowrap">${z.status==='aberto'?`<button class="btn peq" onclick="statusPrazo(${z.id},'cumprido')">Cumprido</button> <button class="btn sec peq" onclick="statusPrazo(${z.id},'descartado')">Descartar</button>`:`<span class="mut">${z.status}</span> <button class="btn sec peq" onclick="statusPrazo(${z.id},'aberto')">Reabrir</button>`}</td></tr>`).join('')+'</table>';
+   <td style="white-space:nowrap"><button class="btn sec peq" onclick="editarPrazo(${z.id})" title="Editar">✎ Editar</button> ${z.status==='aberto'?`<button class="btn peq" onclick="statusPrazo(${z.id},'cumprido')">Cumprido</button> <button class="btn sec peq" onclick="statusPrazo(${z.id},'descartado')">Descartar</button>`:`<span class="mut">${z.status}</span> <button class="btn sec peq" onclick="statusPrazo(${z.id},'aberto')">Reabrir</button>`}</td></tr>`).join('')+'</table>';
 }
 async function statusPrazo(id,s){await api('/api/prazos/'+id,{method:'PATCH',body:{status:s}});toast('Prazo atualizado.');carregarPrazos();carregarProcessos();if($('m-ficha').classList.contains('on')&&fichaAtual)verProcesso(fichaAtual)}
+let zEdit=null,fichaPrazos=[];
+function editarPrazo(id){
+  const z=prazos.find(x=>x.id===id)||(fichaPrazos||[]).find(x=>x.id===id);if(!z)return;
+  novoPrazo(z.processo_id,{tipo:z.descricao,dias:z.dias,data_publicacao:z.data_publicacao});
+  zEdit=id;$('z-titulo').textContent='Editar prazo';
+  $('z-portal').value=z.data_portal||'';$('z-obs').value=z.observacoes||'';
+  $('z-ev').value=z.evento||'';$('z-hora').value=z.hora||'';$('z-end').value=z.endereco||'';$('z-link').value=z.link_audiencia||'';
+  if(z.dias){$('z-venc').value=z.vencimento;$('z-interno').value=z.prazo_interno;$('z-venc').dataset.m=1;$('z-interno').dataset.m=1}
+  tipoEscolhido('z');
+}
 function novoPrazo(pid,dados={}){
+  zEdit=null;$('z-titulo').textContent='Novo prazo';
   $('z-proc').innerHTML='<option value="">— sem processo vinculado —</option>'+processos.map(p=>`<option value="${p.id}" data-area="${p.area}">${esc(p.numero_formatado)} — ${esc(p.cliente||'')}</option>`).join('');
   $('z-proc').value=pid||'';$('z-tipo').value=dados.tipo||'';$('z-tipo-erro').textContent='';$('z-dias').value=dados.dias||'';$('z-cont').value='uteis';zLimpa();$('z-venc').value='';$('z-interno').value='';
   $('z-ev').value='';$('z-hora').value='';$('z-link').value='';$('z-end').value='';
@@ -500,11 +511,11 @@ let _pt;function previa(){clearTimeout(_pt);_pt=setTimeout(async()=>{
 async function salvarPrazo(){
   const t=tipoPorNome($('z-tipo').value);
   if(!t){$('z-tipo-erro').textContent='Escolha um tipo da lista (ou cadastre um novo).';return}
-  try{const r=await api('/api/prazos',{method:'POST',body:{processo_id:$('z-proc').value||null,tipo_id:t.id,dias:$('z-dias').value,contagem:$('z-cont').value,
+  try{const r=await api(zEdit?'/api/prazos/'+zEdit:'/api/prazos',{method:zEdit?'PATCH':'POST',body:{processo_id:$('z-proc').value||null,tipo_id:t.id,dias:$('z-dias').value,contagem:$('z-cont').value,
     data_publicacao:$('z-pub').value||$('z-ev').value,data_portal:$('z-portal').value||null,observacoes:$('z-obs').value,intimacao_id:$('z-int').value||null,
     evento:$('z-ev').value||null,hora:$('z-hora').value||null,endereco:$('z-end').value||null,link_audiencia:$('z-link').value||null,
     vencimento_manual:$('z-venc').dataset.m?$('z-venc').value:null,interno_manual:($('z-interno').dataset.m||$('z-venc').dataset.m)?$('z-interno').value:null}});
-    fechar('m-prazo');toast('Prazo salvo: agenda em '+br(r.prazo_interno));carregarPrazos();carregarProcessos();carregarIntimacoes();}catch(e){if(e.message!=='login')toast(e.message)}
+    fechar('m-prazo');toast((zEdit?'Prazo alterado':'Prazo salvo')+': agenda em '+br(r.prazo_interno));const pf=zEdit&&fichaAtual;zEdit=null;carregarPrazos();carregarProcessos();carregarIntimacoes();if(pf)verProcesso(pf)}catch(e){if(e.message!=='login')toast(e.message)}
 }
 
 /* ---------- intimações ---------- */
