@@ -987,12 +987,21 @@ def confirmar_intimacao(iid):
              item["orgao"], d["endereco"], agora())
     dados = {**d, "processo_id": pid, "intimacao_id": iid,
              "data_publicacao": d.get("data_publicacao") or item.get("publicacao")}
-    try:
+    extras = [e for e in (d.get("extras") or []) if isinstance(e, dict)]
+    try:  # valida tudo antes de gravar qualquer prazo
+        _validar_prazo(dict(dados))
+        for e in extras:
+            _validar_prazo({**e, "data_publicacao": e.get("data_publicacao") or dados["data_publicacao"]})
         zid, r = _inserir_prazo(dados)
+        ids_extras = []
+        for e in extras:
+            zx, rx = _inserir_prazo({**e, "processo_id": pid, "intimacao_id": iid,
+                                     "data_publicacao": e.get("data_publicacao") or dados["data_publicacao"]})
+            ids_extras.append({"prazo_id": zx, **rx})
     except (ValueError, TypeError) as e:
         return erro(str(e))
     db.q("UPDATE intimacoes SET status = 'confirmada', prazo_id = ? WHERE id = ?", zid, iid)
-    return jsonify({"ok": True, "prazo_id": zid, "processo_id": pid, **r})
+    return jsonify({"ok": True, "prazo_id": zid, "processo_id": pid, "extras": ids_extras, **r})
 
 
 @app.route("/api/intimacoes/<iid>/status", methods=["PATCH"])

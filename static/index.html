@@ -542,7 +542,7 @@ function cartaoInt(i){
    ${pend?`<div class="prev trat" style="background:#f3f7fd">
      <div><b>Tratamento sugerido:</b> ${esc(s.tipo||'—')} <span class="mut">(${esc(s.motivo||'')} · ${CONF[s.confianca]||''})</span></div>
      <div class="linha">
-       <div style="flex:0 0 210px"><label>Tipo de ato <a href="#" onclick="novoTipo('i-tipo-${k}');return false" style="float:right">+ novo tipo</a></label>
+       <div style="flex:0 0 240px"><label style="overflow:visible">Tipo de ato <span style="float:right;font-size:11.5px"><a href="#" onclick="novoTipo('i-tipo-${k}');return false">+ novo tipo</a> · <a href="#" onclick="addPrazo('${k}');return false" title="Mais um prazo para esta mesma intimação (ex.: embargos de declaração)">+ novo prazo</a></span></label>
          <input id="i-tipo-${k}" list="dl-tipos" value="${esc(tipo?tipo.nome:'')}" oninput="intTipo('${k}')" autocomplete="off"><div id="i-tipo-${k}-erro" class="vencido" style="font-size:12px"></div></div>
        <input type="hidden" id="i-dias-${k}" value="${s.dias??''}">
        <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label>Disponibilização</label><input type="date" id="i-disp-${k}" value="${esc(i.disponibilizacao||'')}" onclick="try{this.showPicker()}catch(e){}" oninput="intDisp('${k}')"></div>
@@ -554,6 +554,7 @@ function cartaoInt(i){
        <div class="int-aud-${k}" style="flex:0 0 92px${tipo&&tipo.audiencia?'':';display:none'}"><label>Hora</label><input id="i-hora-${k}" type="time" value="${esc(aud.hora||'')}"></div>
        <div style="flex:1 1 160px"><label>Observações</label><input id="i-obs-${k}"></div>
      </div>
+     <div id="i-extra-${k}"></div>
      <div class="int-aud-${k}" ${tipo&&tipo.audiencia?'':'style="display:none"'}><label>Endereço / local (vai para o Google Agenda)</label><input id="i-end-${k}" value="${esc(s.endereco||(aud.link?aud.link:''))}" placeholder="${aud.modo==='telepresencial'?'Telepresencial — cole o link':'Endereço da vara'}"></div>
      <div class="rodape">
        <div id="i-prev-${k}" class="mut" style="flex:1 1 200px"></div>
@@ -571,7 +572,29 @@ function intTipo(k){
   if(t&&!t.audiencia){$('i-dias-'+k).value=t.dias;intLimpa(k)}
   intPrev(k);
 }
-let _ip={};
+let _ip={},_xn=0;
+function addPrazo(k){const n=++_xn;const d=document.createElement('div');d.className='linha';d.dataset.xk=k;d.dataset.n=n;d.id='i-x-'+n;
+  d.innerHTML=`<div style="flex:0 0 240px"><label>Outro prazo <a href="#" onclick="novoTipo('i-xt-${n}');return false" style="float:right;font-size:11.5px">+ novo tipo</a></label><input id="i-xt-${n}" list="dl-tipos" placeholder="Ex.: Embargos de declaração" oninput="xPrev('${k}',${n})" autocomplete="off"><div id="i-xt-${n}-erro" class="vencido" style="font-size:12px"></div></div>
+   <div style="flex:0 0 270px;align-self:flex-end;padding-bottom:9px" class="mut">mesma disponibilização e publicação</div>
+   <div style="flex:0 0 130px"><label>Prazo interno</label><input type="date" id="i-xi-${n}" onclick=\"try{this.showPicker()}catch(e){}\" oninput="this.dataset.m=1" style="font-weight:600;color:var(--azul2)"></div>
+   <div style="flex:0 0 130px"><label>Prazo fatal</label><input type="date" id="i-xv-${n}" onclick=\"try{this.showPicker()}catch(e){}\" oninput="xFatal(${n})" style="font-weight:600"></div>
+   <div style="flex:1 1 160px"><label>Observações</label><div style="display:flex;gap:6px"><input id="i-xo-${n}"><button class="btn sec peq" onclick="this.closest('.linha').remove()" title="Tirar este prazo">✕</button></div></div>`;
+  $('i-extra-'+k).appendChild(d);$('i-xt-'+n).focus()}
+async function xPrev(k,n){const t=tipoPorNome($('i-xt-'+n).value);$('i-xt-'+n+'-erro').textContent=$('i-xt-'+n).value&&!t?'Escolha um tipo da lista.':'';
+  const v=$('i-xv-'+n),i=$('i-xi-'+n),pub=$('i-pub-'+k).value;if(!t)return;
+  if(t.audiencia){v.dataset.m=1;return}
+  if(!pub||!t.dias){if(!v.dataset.m)v.value='';if(!i.dataset.m)i.value='';return}
+  try{const r=await api('/api/prazos/calcular',{method:'POST',body:{tipo_id:t.id,dias:t.dias,data_publicacao:pub}});if(!v.dataset.m)v.value=r.vencimento;if(!i.dataset.m)i.value=r.prazo_interno}catch(e){}}
+function xFatal(n){const f=$('i-xv-'+n);f.dataset.m=1;const i=$('i-xi-'+n);if(!f.value||i.dataset.m)return;const d=new Date(f.value+'T12:00:00Z');do{d.setUTCDate(d.getUTCDate()-1)}while([0,6].includes(d.getUTCDay()));i.value=isoD(d)}
+function extrasDe(k){const out=[];let erro=null;
+  document.querySelectorAll(`[data-xk="${k}"]`).forEach(r=>{const n=r.dataset.n;const nome=$('i-xt-'+n).value.trim();if(!nome)return;
+    const t=tipoPorNome(nome);if(!t){erro='Escolha da lista o tipo do prazo adicional "'+nome+'".';return}
+    const e={tipo_id:t.id,observacoes:$('i-xo-'+n).value,data_publicacao:$('i-pub-'+k).value,dias:t.dias};
+    const v=$('i-xv-'+n),i=$('i-xi-'+n);
+    if(t.audiencia){if(!v.value){erro='Informe a data de "'+t.nome+'".';return}e.evento=v.value;e.data_publicacao=v.value}
+    else{if(v.dataset.m&&v.value)e.vencimento_manual=v.value;if((i.dataset.m||v.dataset.m)&&i.value)e.interno_manual=i.value}
+    out.push(e)});
+  return {extras:out,erro}}
 const isoD=d=>d.toISOString().slice(0,10);
 function intLimpa(k){['i-venc-','i-int-'].forEach(p=>{const e=$(p+k);if(e)delete e.dataset.m})}
 function intDisp(k){const v=$('i-disp-'+k).value;if(!v)return;const d=new Date(v+'T12:00:00Z');
@@ -579,7 +602,7 @@ function intDisp(k){const v=$('i-disp-'+k).value;if(!v)return;const d=new Date(v
   $('i-pub-'+k).value=isoD(d);intLimpa(k);intPrev(k)}
 function intFatal(k){const f=$('i-venc-'+k);f.dataset.m=1;const n=$('i-int-'+k);if(!f.value||n.dataset.m)return;
   const d=new Date(f.value+'T12:00:00Z');do{d.setUTCDate(d.getUTCDate()-1)}while([0,6].includes(d.getUTCDay()));n.value=isoD(d)}
-function intPrev(k){clearTimeout(_ip[k]);_ip[k]=setTimeout(async()=>{
+function intPrev(k){document.querySelectorAll(`[data-xk="${k}"]`).forEach(r=>xPrev(k,r.dataset.n));clearTimeout(_ip[k]);_ip[k]=setTimeout(async()=>{
   const t=tipoPorNome($('i-tipo-'+k).value);const el=$('i-prev-'+k);if(!el)return;
   const v=$('i-venc-'+k),n=$('i-int-'+k);const por=(a,b,c)=>{if(v&&!v.dataset.m)v.value=a;if(n&&!n.dataset.m)n.value=b;el.innerHTML=c||''};
   if(!t||t.audiencia)return por('','');
@@ -592,12 +615,13 @@ async function confirmarInt(k,quieto){
   const t=tipoPorNome($('i-tipo-'+k).value);
   if(!t){$('i-tipo-'+k+'-erro').textContent='Escolha um tipo da lista (ou cadastre um novo).';return}
   const body={tipo_id:t.id,observacoes:$('i-obs-'+k).value};
+  const ex=extrasDe(k);if(ex.erro){toast(ex.erro);return}body.extras=ex.extras;
   if(t.audiencia){body.evento=$('i-ev-'+k).value;body.hora=$('i-hora-'+k).value||null;const e=$('i-end-'+k).value;if(/^https?:/.test(e))body.link_audiencia=e;else body.endereco=e;body.data_publicacao=$('i-ev-'+k).value}
   else{body.dias=$('i-dias-'+k).value;body.data_publicacao=$('i-pub-'+k).value;body.data_portal=($('i-portal-'+k)||{}).value||null;
     const f=$('i-venc-'+k),n=$('i-int-'+k);if(f.dataset.m&&f.value)body.vencimento_manual=f.value;if((n.dataset.m||f.dataset.m)&&n.value)body.interno_manual=n.value}
   try{const r=await api(`/api/intimacoes/${encodeURIComponent(k)}/confirmar`,{method:'POST',body});
     if(quieto){carregarPrazos();return r}
-    toast(t.audiencia?'Compromisso agendado.':'Prazo cadastrado: agenda em '+br(r.prazo_interno));
+    toast(t.audiencia?'Compromisso agendado.':((r.extras||[]).length?(1+r.extras.length)+' prazos cadastrados.':'Prazo cadastrado: agenda em '+br(r.prazo_interno)));
     await Promise.all([carregarIntimacoes(),carregarPrazos(),carregarProcessos()]);
     return r;
   }catch(e){if(e.message!=='login')toast(e.message)}
