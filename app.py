@@ -532,6 +532,10 @@ def atualizar_processo(pid):
 @app.route("/api/processos/<int:pid>", methods=["DELETE"])
 @login_requerido()
 def apagar_processo(pid):
+    abertos = db.q("SELECT id, descricao, prazo_interno FROM prazos WHERE processo_id = ? AND status = 'aberto'", pid)
+    if abertos and request.args.get("forcar") != "1":
+        lista = "; ".join(f"{z.get('descricao') or 'prazo'} ({z.get('prazo_interno')})" for z in abertos)
+        return erro(f"Este processo tem prazo(s) em aberto: {lista}. Baixe ou mova os prazos antes de excluir.", 409)
     db.batch([("DELETE FROM movimentos WHERE processo_id = ?", [pid]),
               ("DELETE FROM pedidos WHERE processo_id = ?", [pid]),
               ("DELETE FROM iniciais WHERE processo_id = ?", [pid]),
