@@ -33,6 +33,8 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .prev{background:var(--claro);border-radius:6px;padding:10px 12px;margin-top:12px;font-size:13px;line-height:1.6}
 .trat{padding:8px 12px;margin-top:8px;line-height:1.45}.trat .linha{display:flex;flex-wrap:wrap;gap:0 10px}.trat label{margin:6px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #z-datas input{min-width:0;width:100%;padding-left:6px;padding-right:4px}
+.trat input.discreto{background:transparent;border:1px dashed #d5dbe5;color:#6b7280;font-size:12.5px;padding-left:4px;padding-right:2px;cursor:default}
+.portal-on{color:#c0392b!important;border-color:#c0392b!important;background:#fdecec!important;font-weight:600}
 .trat input,.trat select{padding-top:5px;padding-bottom:5px}.trat .rodape{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .ficha{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 16px;background:var(--claro);border-radius:8px;padding:12px 14px;margin:10px 0}
 .ficha div b{display:block;font-size:11px;color:var(--cinza);font-weight:600;text-transform:uppercase}
@@ -151,7 +153,7 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
     <div><label title="Prazo fatal menos 1 dia: vai para a agenda">Prazo interno</label><input id="z-interno" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="this.dataset.m=1" style="font-weight:600;color:var(--azul2)"></div>
     <div><label>Prazo fatal</label><input id="z-venc" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="zFatal()" style="font-weight:600"></div>
   </div>
-  <div id="z-portal-box"><label>Ciência no portal (cível, Tema 1.180), se houver</label><input id="z-portal" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="zLimpa();previa()" style="width:200px"></div>
+  <div id="z-portal-box"><label>Ciência no portal (cível, Tema 1.180), se houver</label><input id="z-portal" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="portalCor(this);zLimpa();previa()" style="width:200px"></div>
   <div class="grid3" id="z-aud" style="display:none">
     <div><label>Data</label><input id="z-ev" type="date" onclick="try{this.showPicker()}catch(e){}" onchange="previa()"></div>
     <div><label>Hora</label><input id="z-hora" type="time"></div>
@@ -481,7 +483,7 @@ function editarPrazo(id){
   const z=prazos.find(x=>x.id===id)||(fichaPrazos||[]).find(x=>x.id===id);if(!z)return;
   novoPrazo(z.processo_id,{tipo:z.descricao,dias:z.dias,data_publicacao:z.data_publicacao});
   zEdit=id;$('z-titulo').textContent='Editar prazo';
-  $('z-portal').value=z.data_portal||'';$('z-obs').value=z.observacoes||'';
+  $('z-portal').value=z.data_portal||'';portalCor($('z-portal'));$('z-obs').value=z.observacoes||'';
   $('z-ev').value=z.evento||'';$('z-hora').value=z.hora||'';$('z-end').value=z.endereco||'';$('z-link').value=z.link_audiencia||'';
   if(z.dias){$('z-venc').value=z.vencimento;$('z-interno').value=z.prazo_interno;$('z-venc').dataset.m=1;$('z-interno').dataset.m=1}
   tipoEscolhido('z');
@@ -491,7 +493,7 @@ function novoPrazo(pid,dados={}){
   $('z-proc').innerHTML='<option value="">— sem processo vinculado —</option>'+processos.map(p=>`<option value="${p.id}" data-area="${p.area}">${esc(p.numero_formatado)} — ${esc(p.cliente||'')}</option>`).join('');
   $('z-proc').value=pid||'';$('z-tipo').value=dados.tipo||'';$('z-tipo-erro').textContent='';$('z-dias').value=dados.dias||'';$('z-cont').value='uteis';zLimpa();$('z-venc').value='';$('z-interno').value='';
   $('z-ev').value='';$('z-hora').value='';$('z-link').value='';$('z-end').value='';
-  $('z-pub').value=dados.data_publicacao||'';$('z-disp').value=dados.disponibilizacao||'';$('z-portal').value='';$('z-obs').value='';$('z-int').value=dados.intimacao_id||'';
+  $('z-pub').value=dados.data_publicacao||'';$('z-disp').value=dados.disponibilizacao||'';$('z-portal').value='';portalCor($('z-portal'));$('z-obs').value='';$('z-int').value=dados.intimacao_id||'';
   mostrarPortal();tipoEscolhido('z');previa();fechar('m-ficha');abrir('m-prazo');
 }
 function zLimpa(){['z-venc','z-interno'].forEach(i=>delete $(i).dataset.m)}
@@ -545,11 +547,11 @@ function cartaoInt(i){
        <div style="flex:0 0 240px"><label style="overflow:visible">Tipo de ato <span style="float:right;font-size:11.5px"><a href="#" onclick="novoTipo('i-tipo-${k}');return false">+ novo tipo</a> · <a href="#" onclick="addPrazo('${k}');return false" title="Mais um prazo para esta mesma intimação (ex.: embargos de declaração)">+ novo prazo</a></span></label>
          <input id="i-tipo-${k}" list="dl-tipos" value="${esc(tipo?tipo.nome:'')}" oninput="intTipo('${k}')" autocomplete="off"><div id="i-tipo-${k}-erro" class="vencido" style="font-size:12px"></div></div>
        <input type="hidden" id="i-dias-${k}" value="${s.dias??''}">
-       <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label>Disponibilização</label><input type="date" id="i-disp-${k}" value="${esc(i.disponibilizacao||'')}" onclick="try{this.showPicker()}catch(e){}" oninput="intDisp('${k}')"></div>
-       <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label>Publicação</label><input type="date" id="i-pub-${k}" value="${esc(i.publicacao||'')}" onclick="try{this.showPicker()}catch(e){}" oninput="intLimpa('${k}');intPrev('${k}')"></div>
+       <div class="int-prz-${k}" style="flex:0 0 96px${tipo&&tipo.audiencia?';display:none':''}"><label>Disponibilização</label><input class="discreto" value="${br(i.disponibilizacao)}" readonly tabindex="-1"></div>
+       <div class="int-prz-${k}" style="flex:0 0 96px${tipo&&tipo.audiencia?';display:none':''}"><label>Publicação</label><input class="discreto" value="${br(i.publicacao)}" readonly tabindex="-1"><input type="hidden" id="i-pub-${k}" value="${esc(i.publicacao||'')}"></div>
+       <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label title="Ciência pelo portal (Tema 1.180/STJ): preencha só se houver">Ciência portal</label><input id="i-portal-${k}" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="portalCor(this);intLimpa('${k}');intPrev('${k}')"></div>
        <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label title="Prazo fatal menos 1 dia: é a data que vai para a agenda">Prazo interno</label><input type="date" id="i-int-${k}" onclick="try{this.showPicker()}catch(e){}" oninput="this.dataset.m=1" style="font-weight:600;color:var(--azul2)"></div>
        <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label title="Vencimento pelos critérios do escritório: só dias úteis, sem sábado, domingo e recesso (20/12 a 20/01)">Prazo fatal</label><input type="date" id="i-venc-${k}" onclick="try{this.showPicker()}catch(e){}" oninput="intFatal('${k}')" style="font-weight:600"></div>
-       ${i.area==='civel'?`<div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Ciência no portal (Tema 1.180)">Ciência portal</label><input id="i-portal-${k}" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="intPrev('${k}')"></div>`:''}
        <div class="int-aud-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?'':';display:none'}"><label>Data</label><input id="i-ev-${k}" type="date" onclick="try{this.showPicker()}catch(e){}" value="${esc(aud.data||'')}"></div>
        <div class="int-aud-${k}" style="flex:0 0 92px${tipo&&tipo.audiencia?'':';display:none'}"><label>Hora</label><input id="i-hora-${k}" type="time" value="${esc(aud.hora||'')}"></div>
        <div style="flex:1 1 160px"><label>Observações</label><input id="i-obs-${k}"></div>
@@ -575,7 +577,7 @@ function intTipo(k){
 let _ip={},_xn=0;
 function addPrazo(k){const n=++_xn;const d=document.createElement('div');d.className='linha';d.dataset.xk=k;d.dataset.n=n;d.id='i-x-'+n;
   d.innerHTML=`<div style="flex:0 0 240px"><label>Outro prazo <a href="#" onclick="novoTipo('i-xt-${n}');return false" style="float:right;font-size:11.5px">+ novo tipo</a></label><input id="i-xt-${n}" list="dl-tipos" placeholder="Ex.: Embargos de declaração" oninput="xPrev('${k}',${n})" autocomplete="off"><div id="i-xt-${n}-erro" class="vencido" style="font-size:12px"></div></div>
-   <div style="flex:0 0 270px;align-self:flex-end;padding-bottom:9px" class="mut">mesma disponibilização e publicação</div>
+   <div style="flex:0 0 342px;align-self:flex-end;padding-bottom:9px" class="mut">mesma disponibilização, publicação e ciência</div>
    <div style="flex:0 0 130px"><label>Prazo interno</label><input type="date" id="i-xi-${n}" onclick=\"try{this.showPicker()}catch(e){}\" oninput="this.dataset.m=1" style="font-weight:600;color:var(--azul2)"></div>
    <div style="flex:0 0 130px"><label>Prazo fatal</label><input type="date" id="i-xv-${n}" onclick=\"try{this.showPicker()}catch(e){}\" oninput="xFatal(${n})" style="font-weight:600"></div>
    <div style="flex:1 1 160px"><label>Observações</label><div style="display:flex;gap:6px"><input id="i-xo-${n}"><button class="btn sec peq" onclick="this.closest('.linha').remove()" title="Tirar este prazo">✕</button></div></div>`;
@@ -596,6 +598,7 @@ function extrasDe(k){const out=[];let erro=null;
     out.push(e)});
   return {extras:out,erro}}
 const isoD=d=>d.toISOString().slice(0,10);
+function portalCor(e){e.classList.toggle('portal-on',!!e.value)}
 function intLimpa(k){['i-venc-','i-int-'].forEach(p=>{const e=$(p+k);if(e)delete e.dataset.m})}
 function intDisp(k){const v=$('i-disp-'+k).value;if(!v)return;const d=new Date(v+'T12:00:00Z');
   do{d.setUTCDate(d.getUTCDate()+1)}while([0,6].includes(d.getUTCDay()));
