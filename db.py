@@ -89,6 +89,7 @@ def one(sql, *args):
 
 
 SCHEMA = [
+    "CREATE TABLE IF NOT EXISTS auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT, acao TEXT, alvo TEXT, detalhe TEXT)",
     # já existentes (mantidas para compatibilidade com o robô)
     "CREATE TABLE IF NOT EXISTS intimacoes (id TEXT PRIMARY KEY, dados TEXT, status TEXT DEFAULT 'pendente', criado_em TEXT)",
     "CREATE TABLE IF NOT EXISTS agenda (id TEXT PRIMARY KEY, dados TEXT, done INTEGER DEFAULT 0, criado_em TEXT)",

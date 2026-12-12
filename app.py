@@ -540,7 +540,8 @@ def apagar_processo(pid):
               ("DELETE FROM pedidos WHERE processo_id = ?", [pid]),
               ("DELETE FROM iniciais WHERE processo_id = ?", [pid]),
               ("DELETE FROM publicacoes WHERE processo_id = ?", [pid]),
-              ("DELETE FROM prazos WHERE processo_id = ?", [pid]),
+              ("UPDATE prazos SET status = 'excluido' WHERE processo_id = ?", [pid]),
+              ("INSERT INTO auditoria (quando, acao, alvo, detalhe) VALUES (?, ?, ?, ?)", [agora(), "excluir_processo", str(pid), ""]),
               ("DELETE FROM processos WHERE id = ?", [pid])])
     return jsonify({"ok": True})
 
@@ -800,7 +801,7 @@ def listar_prazos():
              LEFT JOIN tipos_ato t ON t.id = pz.tipo_id
              LEFT JOIN processos p ON p.id = pz.processo_id LEFT JOIN clientes c ON c.id = p.cliente_id"""
     rows = db.q(sql + " WHERE pz.status = ? ORDER BY pz.prazo_interno", status) if status != "todos" \
-        else db.q(sql + " ORDER BY pz.prazo_interno DESC")
+        else db.q(sql + " WHERE pz.status != 'excluido' ORDER BY pz.prazo_interno DESC")
     ids = {r["intimacao_id"] for r in rows if r.get("intimacao_id")}
     intims = {}
     if ids:
@@ -921,8 +922,28 @@ def editar_prazo(zid):
 @app.route("/api/prazos/<int:zid>", methods=["DELETE"])
 @login_requerido()
 def apagar_prazo(zid):
-    db.q("DELETE FROM prazos WHERE id = ?", zid)
+    """Exclusão lógica: o prazo some da agenda, mas fica guardado (status 'excluido') e registrado no log."""
+    z = db.one("SELECT id, processo_id, descricao, prazo_interno, status FROM prazos WHERE id = ?", zid)
+    if not z:
+        return erro("Prazo não encontrado.", 404)
+    db.batch([("UPDATE prazos SET status = 'excluido', atualizado_em = ? WHERE id = ?", [agora(), zid]),
+              ("INSERT INTO auditoria (quando, acao, alvo, detalhe) VALUES (?, ?, ?, ?)",
+               [agora(), "excluir_prazo", str(zid), json.dumps({**z, "origem": request.headers.get("Referer")},
+                                                                ensure_ascii=False)])])
     return jsonify({"ok": True})
+
+
+@app.route("/api/prazos/<int:zid>/restaurar", methods=["POST"])
+@login_requerido()
+def restaurar_prazo(zid):
+    db.q("UPDATE prazos SET status = 'aberto', atualizado_em = ? WHERE id = ? AND status = 'excluido'", agora(), zid)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/auditoria")
+@login_requerido()
+def ver_auditoria():
+    return jsonify(db.q("SELECT * FROM auditoria ORDER BY quando DESC LIMIT 200"))
 
 
 # ---------------------------------------------------------------- configuração
