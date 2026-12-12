@@ -63,6 +63,10 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .ag-txt{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#fff;border:1px solid var(--borda);border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.5;max-height:320px;overflow:auto}
 .ag-det input{width:100%}
 .ag-det-g{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}.ag-det textarea{width:100%;font:inherit;font-size:13px}
+.ag-filtros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px;font-size:13px}.ag-filtros select,.ag-filtros input{padding:5px 8px;font-size:13px;width:auto}.ag-filtros label{margin:0;display:flex;gap:4px;align-items:center;color:var(--cinza)}
+.ag-ok{width:30px;height:30px;border-radius:50%;border:2px solid #b8c2cf;background:#fff;color:#b8c2cf;font-size:16px;font-weight:700;cursor:pointer;line-height:1;transition:all .2s}
+.ag-ok:hover{border-color:#2e9b5b;color:#2e9b5b}.ag-ok.on{background:#2e9b5b;border-color:#2e9b5b;color:#fff}
+.ag-row.sumindo{transition:opacity .6s,transform .6s;opacity:0;transform:translateX(30px)}.ag-row.baixado .ag-data b{color:#8a929e;text-decoration:line-through}
 .ag-k{border-radius:4px;padding:1px 6px;margin-right:2px}
 .ag-l{background:#fff;border:1px solid var(--borda);border-radius:8px;padding:8px 10px;font-size:13px}
 .ag-l h3{font-size:13px;margin:8px 0 4px;color:var(--cinza);text-transform:uppercase;letter-spacing:.3px}.ag-l h3:first-child{margin-top:0}
@@ -96,7 +100,6 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
   <h1>JurídicoSmart</h1>
   <nav>
     <button data-aba="agenda" class="on" onclick="aba('agenda')">Agenda <span class="bdg" id="b-ag">0</span></button>
-    <button data-aba="prazos" onclick="aba('prazos')">Prazos <span class="bdg" id="b-prazos">0</span></button>
     <button data-aba="processos" onclick="aba('processos')">Processos <span class="bdg" id="b-proc">0</span></button>
     <button data-aba="intimacoes" onclick="aba('intimacoes')">Intimações <span class="bdg" id="b-int">0</span></button>
     <button data-aba="capturar" onclick="aba('capturar')">Capturar</button>
@@ -130,13 +133,16 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
       <span id="ag-nav"><button class="btn sec peq" onclick="agMover(-1)">‹</button> <button class="btn sec peq" onclick="agHoje()">Hoje</button> <button class="btn sec peq" onclick="agMover(1)">›</button></span>
       <span class="mut" style="font-size:12px"><span class="ag-k pint">interno</span> <span class="ag-k fat">fatal</span> <span class="ag-k aud">audiência</span> <span class="ag-k feito">cumprido</span></span>
       <span style="flex:1"></span><button class="btn peq" onclick="novoPrazo()">+ Novo prazo</button></div>
+    <div id="ag-filtros" class="ag-filtros">
+      <select id="agf-st" onchange="desenharAgenda()"><option value="aberto">Em aberto</option><option value="baixado">Baixados</option><option value="todos">Todos</option></select>
+      <label>de <input type="date" id="agf-de" onclick="try{this.showPicker()}catch(e){}" onchange="desenharAgenda()"></label>
+      <label>até <input type="date" id="agf-ate" onclick="try{this.showPicker()}catch(e){}" onchange="desenharAgenda()"></label>
+      <select id="agf-tipo" onchange="desenharAgenda()"><option value="">Interno, fatal e audiência</option><option value="pint">Só prazo interno</option><option value="fat">Só prazo fatal</option><option value="aud">Só audiências</option></select>
+      <input id="agf-q" placeholder="Buscar cliente, parte, processo ou ato…" oninput="clearTimeout(window._agq);window._agq=setTimeout(desenharAgenda,250)" style="flex:1;min-width:180px">
+      <a href="#" onclick="['agf-de','agf-ate','agf-q','agf-tipo'].forEach(i=>$(i).value='');$('agf-st').value='aberto';desenharAgenda();return false">limpar</a>
+      <span class="mut" id="agf-n"></span>
+    </div>
     <div class="ag-wrap"><div id="ag-cal"></div><div id="ag-lista"></div></div>
-  </section>
-  <section id="s-prazos" style="display:none">
-    <div class="bar"><h2>Prazos em aberto</h2>
-      <select id="fstatus" style="width:auto" onchange="carregarPrazos()"><option value="aberto">Em aberto</option><option value="cumprido">Cumpridos</option><option value="descartado">Descartados</option><option value="todos">Todos</option></select>
-      <button class="btn" onclick="novoPrazo()">+ Novo prazo</button></div>
-    <div id="l-prazos"></div>
   </section>
   <section id="s-processos" style="display:none">
     <div class="bar"><h2>Processos</h2><input id="busca" placeholder="Buscar por número, cliente ou parte" style="width:280px" oninput="renderProcessos()">
@@ -290,7 +296,7 @@ async function iniciar(){
 }
 function aba(a){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.aba===a));
-  ['agenda','capturar','prazos','processos','intimacoes'].forEach(s=>$('s-'+s).style.display=s===a?'':'none');
+  ['agenda','capturar','processos','intimacoes'].forEach(s=>$('s-'+s).style.display=s===a?'':'none');
   if(a==='agenda')carregarAgenda();
   if(a==='capturar')statusVigia();
 }
@@ -528,18 +534,23 @@ function agHoje(){agRef=new Date();desenharAgenda()}
 async function carregarAgenda(){try{agPrazos=await api('/api/prazos?status=todos')}catch(e){return}desenharAgenda()}
 function agEventos(){
   const ev=[];
-  for(const z of agPrazos){if(z.status==='descartado')continue;
-    const feito=z.status==='cumprido',quem=z.cliente||z.numero_formatado||'sem processo';
+  for(const z of agPrazos){
+    const feito=z.status!=='aberto',desc=z.status==='descartado',quem=z.cliente||z.numero_formatado||'sem processo';
     const tipo=tipos.find(t=>t.id===z.tipo_id);
-    if(tipo&&tipo.audiencia||z.evento){ev.push({d:(z.evento||z.vencimento).slice(0,10),c:feito?'feito':'aud',t:(z.hora?z.hora.slice(0,5)+' ':'')+z.descricao,q:quem,z});continue}
+    if(tipo&&tipo.audiencia||z.evento){ev.push({d:(z.evento||z.vencimento).slice(0,10),k:'aud',desc,c:feito?'feito':'aud',t:(z.hora?z.hora.slice(0,5)+' ':'')+z.descricao,q:quem,z});continue}
     if(!z.dias)continue; // ciência sem prazo não entra na agenda
-    ev.push({d:z.prazo_interno.slice(0,10),c:feito?'feito':'pint',t:z.descricao,q:quem,z});
-    if(z.vencimento&&z.vencimento!==z.prazo_interno)ev.push({d:z.vencimento.slice(0,10),c:feito?'feito':'fat',t:'FATAL: '+z.descricao,q:quem,z});
+    ev.push({d:z.prazo_interno.slice(0,10),k:'pint',desc,c:feito?'feito':'pint',t:z.descricao,q:quem,z});
+    if(z.vencimento&&z.vencimento!==z.prazo_interno)ev.push({d:z.vencimento.slice(0,10),k:'fat',desc,c:feito?'feito':'fat',t:'FATAL: '+z.descricao,q:quem,z});
   }
   return ev.sort((a,b)=>(a.d+a.t).localeCompare(b.d+b.t));
 }
 function agClique(id,pid){editarPrazo(id)}
 let agAbertos=new Set();
+async function agBaixar(id,b){const z=agPrazos.find(x=>x.id===id);if(!z)return;
+  if(z.status!=='aberto'){await api('/api/prazos/'+id,{method:'PATCH',body:{status:'aberto'}});toast('Prazo reaberto.');carregarAgenda();carregarPrazos();return}
+  b.classList.add('on');document.querySelectorAll('.ag-row[data-z="'+id+'"]').forEach(r=>r.classList.add('sumindo'));
+  try{await api('/api/prazos/'+id,{method:'PATCH',body:{status:'cumprido'}})}catch(e){b.classList.remove('on');return}
+  setTimeout(()=>{z.status='cumprido';agAbertos.delete(id);desenharAgenda();carregarPrazos();toast('Prazo baixado.')},650)}
 function agToggle(id){agAbertos.has(id)?agAbertos.delete(id):agAbertos.add(id);desenharAgenda()}
 function agPartes(z){
   const ps=(z.partes||[]).filter(p=>p&&p.nome);
@@ -581,26 +592,36 @@ async function agProtocolo(id,st){
     toast(st==='solicitado'?'Protocolo pedido: me chame no chat ("protocolar") e eu protocolo no tribunal.':'Pedido de protocolo cancelado.');carregarAgenda()}catch(e){if(e.message!=='login')toast(e.message)}}
 async function agSalvarNotas(id,quieto){try{await api('/api/prazos/'+id+'/notas',{method:'PATCH',body:{resumo:$('ag-res-'+id).value,orientacao:$('ag-ori-'+id).value,providencias:$('ag-prov-'+id).value,peticao_url:$('ag-pet-'+id).value}});if(!quieto){toast('Anotações salvas.');carregarAgenda()}else{const z=agPrazos.find(x=>x.id===id);if(z){z.orientacao=$('ag-ori-'+id).value;z.resumo=$('ag-res-'+id).value;z.providencias=$('ag-prov-'+id).value;z.peticao_url=$('ag-pet-'+id).value}}}catch(e){if(e.message!=='login')toast(e.message)}}
 function desenharLista(ev,hoje){
-  const ab=ev.filter(e=>e.c!=='feito'&&(e.d>=hoje||e.c!=='aud'));
+  const st=$('agf-st').value,de=$('agf-de').value,ate=$('agf-ate').value,tp=$('agf-tipo').value,q=$('agf-q').value.trim().toLowerCase();
+  const ab=ev.filter(e=>{
+    if(st==='aberto'&&e.c==='feito')return false;
+    if(st==='baixado'&&e.c!=='feito')return false;
+    if(st==='aberto'&&!de&&!ate&&e.k==='aud'&&e.d<hoje)return false;
+    if(de&&e.d<de)return false;if(ate&&e.d>ate)return false;
+    if(tp&&e.k!==tp)return false;
+    if(q){const z=e.z;const txt=[z.descricao,z.cliente,z.numero_formatado,z.numero,z.orgao,z.observacoes,z.polo_ativo,z.polo_passivo,...(z.partes||[]).map(p=>p.nome)].join(' ').toLowerCase();if(!txt.includes(q))return false}
+    return true});
+  if(st==='baixado')ab.reverse();
+  $('agf-n').textContent=ab.length+' item(ns)';
   const grupos={};ab.forEach(e=>(grupos[e.d]=grupos[e.d]||[]).push(e));
-  const dias=Object.keys(grupos).sort();
+  const dias=Object.keys(grupos).sort();if(st==='baixado')dias.reverse();
   $('ag-mes').textContent='Agenda';
   $('ag-cal').innerHTML=dias.length?dias.map(d=>{const dt=new Date(d+'T12:00:00');const atr=d<hoje;
     const tit=(atr?'⚠ ATRASADO · ':d===hoje?'Hoje · ':'')+dt.toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric'});
     const sem=dt.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','');
-    return grupos[d].map(e=>{const z=e.z;const ab=agAbertos.has(z.id);return `<div class="ag-row ${atr?'atr':d===hoje?'hoje':''}" onclick="agToggle(${z.id})">
-      <span class="ag-data"><b>${br(d)}</b><small>${atr?'⚠ atrasado':d===hoje?'hoje':sem}</small></span>
-      <span class="ag-e ${e.c}" style="text-align:center">${e.c==='pint'?'interno':e.c==='fat'?'fatal':'audiência'+(z.hora?' '+z.hora.slice(0,5):'')}</span>
+    return grupos[d].map(e=>{const z=e.z;const ab=agAbertos.has(z.id);const atrE=atr&&e.c!=='feito';return `<div class="ag-row ${e.c==='feito'?'baixado':atrE?'atr':d===hoje?'hoje':''}" data-z="${z.id}" onclick="agToggle(${z.id})">
+      <span class="ag-data"><b>${br(d)}</b><small>${e.c==='feito'?(z.status==='descartado'?'descartado':'cumprido'):atr?'⚠ atrasado':d===hoje?'hoje':sem}</small></span>
+      <span class="ag-e ${e.c==='feito'?'feito':e.k}" style="text-align:center">${e.k==='pint'?'interno':e.k==='fat'?'fatal':'audiência'+(z.hora?' '+z.hora.slice(0,5):'')}</span>
       <span><b>${esc(z.descricao)}</b> ${z.peticao_url?'<span title="Minuta pronta">📄</span>':''}${z.resumo?'<span title="Com entendimento">💡</span>':''}${z.observacoes?`<div class="mut">${esc(z.observacoes)}</div>`:''}</span>
       <span>${agPartes(z)}<div class="mut" style="font-size:12px"><span class="mono">${esc(z.numero_formatado||'sem processo')}</span>${z.orgao?' · '+esc(z.orgao):''}</div></span>
-      <span style="white-space:nowrap" onclick="event.stopPropagation()"><button class="btn sec peq" onclick="editarPrazo(${z.id})">✎</button> <button class="btn peq" onclick="statusPrazo(${z.id},'cumprido')">Cumprido</button></span></div>
+      <span style="white-space:nowrap;display:flex;gap:8px;align-items:center" onclick="event.stopPropagation()"><button class="btn sec peq" onclick="editarPrazo(${z.id})" title="Editar">✎</button><button class="ag-ok ${z.status!=='aberto'?'on':''}" title="${z.status==='aberto'?'Marcar como cumprido':'Baixado ('+z.status+') — clique para reabrir'}" onclick="agBaixar(${z.id},this)">✓</button></span></div>
       ${ab?agDetalhe(z):''}`}).join('')}).join(''):'<div class="vazio">Nenhum prazo ou audiência em aberto.</div>';
 }
 function desenharAgenda(){
-  const ev=agEventos(),por={};ev.forEach(e=>(por[e.d]=por[e.d]||[]).push(e));
+  const ev=agEventos().filter(e=>!e.desc),por={};ev.forEach(e=>(por[e.d]=por[e.d]||[]).push(e));
   const y=agRef.getFullYear(),m=agRef.getMonth(),hoje=ISO(new Date());
   $('ag-m-cal').classList.toggle('on',agM==='cal');$('ag-m-lista').classList.toggle('on',agM==='lista');
-  $('ag-nav').style.display=agM==='cal'?'':'none';$('ag-lista').style.display=agM==='cal'?'':'none';
+  $('ag-nav').style.display=agM==='cal'?'':'none';$('ag-filtros').style.display=agM==='cal'?'none':'flex';$('ag-lista').style.display=agM==='cal'?'':'none';
   document.querySelector('.ag-wrap').style.gridTemplateColumns=agM==='cal'?'':'1fr';
   $('ag-mes').textContent=new Date(y,m,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./,c=>c.toUpperCase());
   const ini=new Date(y,m,1);ini.setDate(1-ini.getDay());
@@ -616,14 +637,10 @@ function desenharAgenda(){
   const li=l=>l.length?l.map(e=>`<div class="ag-i" onclick="agClique(${e.z.id})"><span class="ag-e ${e.c}" style="display:inline-block">${br(e.d).slice(0,5)}</span> <b>${esc(e.t)}</b><div class="mut">${esc(e.q)}${e.z.numero_formatado&&e.q!==e.z.numero_formatado?' · '+esc(e.z.numero_formatado):''}</div></div>`).join(''):'<div class="mut">Nada.</div>';
   $('ag-lista').innerHTML=`<div class="ag-l">${atras.length?`<h3 style="color:#a32020">⚠ Atrasados (${atras.length})</h3>${li(atras)}`:''}<h3>Hoje</h3>${li(dHoje)}<h3>Próximos 15 dias</h3>${li(prox)}</div>`;
   $('b-ag').textContent=atras.length+dHoje.length;$('b-ag').style.background=atras.length?'#c0392b':'';
-  if(agM==='lista')desenharLista(ev,hoje);
+  if(agM==='lista')desenharLista(agEventos(),hoje);
 }
 /* ---------- prazos ---------- */
-async function carregarPrazos(){carregarAgenda();
-  prazos=await api('/api/prazos?status='+$('fstatus').value);
-  if($('fstatus').value==='aberto')$('b-prazos').textContent=prazos.length;
-  $('l-prazos').innerHTML=prazos.length?tabPrazos(prazos,true):'<div class="vazio">Nenhum prazo nessa lista.</div>';
-}
+async function carregarPrazos(){await carregarAgenda();prazos=agPrazos}  // a seção Prazos virou a Agenda
 function tabPrazos(l,comProc){
   return `<table><tr><th>Prazo interno</th><th>Vencimento</th>${comProc?'<th>Processo</th>':''}<th>Ato</th><th>Publicação</th><th></th></tr>`+l.map(z=>`<tr>
    <td class="${z.status==='aberto'?classePrazo(z.prazo_interno):''}">${br(z.prazo_interno)}</td>
@@ -636,7 +653,7 @@ function tabPrazos(l,comProc){
 async function statusPrazo(id,s){await api('/api/prazos/'+id,{method:'PATCH',body:{status:s}});toast('Prazo atualizado.');carregarPrazos();carregarProcessos();if($('m-ficha').classList.contains('on')&&fichaAtual)verProcesso(fichaAtual)}
 let zEdit=null,fichaPrazos=[];
 function editarPrazo(id){
-  const z=prazos.find(x=>x.id===id)||(fichaPrazos||[]).find(x=>x.id===id);if(!z)return;
+  const z=agPrazos.find(x=>x.id===id)||prazos.find(x=>x.id===id)||(fichaPrazos||[]).find(x=>x.id===id);if(!z)return;
   novoPrazo(z.processo_id,{tipo:z.descricao,dias:z.dias,data_publicacao:z.data_publicacao});
   zEdit=id;$('z-titulo').textContent='Editar prazo';
   $('z-portal').value=z.data_portal||'';portalCor($('z-portal'));$('z-obs').value=z.observacoes||'';
