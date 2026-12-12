@@ -165,6 +165,7 @@ async function iniciar(){
   if(!me.usuario)return mostrarLogin();
   $('login').style.display='none';$('app').style.display='block';
   await Promise.all([carregarProcessos(),carregarPrazos(),carregarIntimacoes()]);
+  setTimeout(atualizarDiarioSozinho,3000);
 }
 function aba(a){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.aba===a));
@@ -279,8 +280,16 @@ async function salvarProcesso(){
   }catch(e){if(e.message!=='login')toast(e.message)}
   b.disabled=false;b.textContent='Cadastrar e buscar ficha';
 }
+const velho=(d,h)=>!d||(Date.now()-new Date(d+(String(d).length<=19?'Z':'')).getTime())>h*3600e3;
+let _auto=false;
+async function atualizarDiarioSozinho(){
+  if(_auto)return;_auto=true;
+  for(const p of processos.filter(p=>velho(p.djen_atualizado_em,12))){try{await completarDjen(p.id,p.numero)}catch(e){}}
+  _auto=false;await carregarProcessos();
+}
 async function verProcesso(id,aviso){
-  fichaAtual=id;const p=await api('/api/processos/'+id);
+  fichaAtual=id;let p=await api('/api/processos/'+id);
+  if(velho(p.djen_atualizado_em,12)){await completarDjen(id,p.numero);p=await api('/api/processos/'+id)}
   const c=$('ficha-corpo');
   c.innerHTML=`<div class="bar"><h2 class="mono">${esc(p.numero_formatado)}</h2>${areaTag(p.area)}
     <button class="btn sec peq" onclick="atualizarDJ(${p.id})">Atualizar ficha</button><button class="btn sec peq" onclick="fechar('m-ficha')">Fechar</button></div>
