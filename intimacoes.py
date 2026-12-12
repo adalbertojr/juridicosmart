@@ -149,7 +149,7 @@ def sugerir(texto, tipo_documento, area, polo=None):
     end = endereco_no_texto(texto)
 
     def r(tipo, motivo, conf="media"):
-        return {"tipo": tipo, "dias_texto": dias, "motivo": motivo, "audiencia": aud if tipo in ("Audiência", "Perícia (comparecimento)") else None,
+        return {"tipo": tipo, "dias_texto": 0 if tipo.startswith("Ciência") else dias, "motivo": motivo, "audiencia": aud if tipo in ("Audiência", "Perícia (comparecimento)") else None,
                 "endereco": end, "confianca": conf}
 
     trib_sup = re.search(r"desta corte|tribunal superior do trabalho|\bdo tst\b|sumula n\.?\s*o?\s*\d+ desta", s)
