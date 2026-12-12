@@ -67,6 +67,9 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .ag-ok{width:30px;height:30px;border-radius:50%;border:2px solid #b8c2cf;background:#fff;color:#b8c2cf;font-size:16px;font-weight:700;cursor:pointer;line-height:1;transition:all .2s}
 .ag-ok:hover{border-color:#2e9b5b;color:#2e9b5b}.ag-ok.on{background:#2e9b5b;border-color:#2e9b5b;color:#fff}
 .ag-row.sumindo{transition:opacity .6s,transform .6s;opacity:0;transform:translateX(30px)}.ag-row.baixado .ag-data b{color:#8a929e;text-decoration:line-through}
+.ag-menu{position:relative}.ag-pop{position:absolute;right:0;top:110%;z-index:30;background:#fff;border:1px solid var(--borda);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.15);padding:10px;width:230px;font-size:13px;white-space:normal}
+.ag-pop label{display:block;margin:4px 0;color:var(--cinza);font-size:12px}.ag-pop input{width:100%;margin-top:2px}.ag-pop .btn{width:100%;margin-top:6px}.ag-pop hr{border:0;border-top:1px solid var(--borda);margin:8px 0}
+.ag-pop-t{font-weight:600;margin-bottom:2px}.ag-pop .lnk{display:block;width:100%;text-align:left;background:none;border:0;padding:5px 2px;cursor:pointer;color:var(--azul2);font-size:13px}.ag-pop .lnk:hover{background:#f3f7fd}.ag-pop .perigo{color:#c0392b}
 .ag-k{border-radius:4px;padding:1px 6px;margin-right:2px}
 .ag-l{background:#fff;border:1px solid var(--borda);border-radius:8px;padding:8px 10px;font-size:13px}
 .ag-l h3{font-size:13px;margin:8px 0 4px;color:var(--cinza);text-transform:uppercase;letter-spacing:.3px}.ag-l h3:first-child{margin-top:0}
@@ -215,7 +218,7 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
   <label>Observações</label><input id="z-obs">
   <div class="mut" id="z-prev" style="margin-top:6px"></div>
   <input type="hidden" id="z-int">
-  <div class="acoes"><button class="btn sec" onclick="fechar('m-prazo')">Cancelar</button><button class="btn" onclick="salvarPrazo()">Salvar prazo</button></div>
+  <div class="acoes"><span id="z-acoes-ed" style="display:none;margin-right:auto"><button class="btn sec peq" onclick="zCancelarPrazo()">⊘ Cancelar prazo</button> <button class="btn perigo peq" id="z-del" onclick="zExcluirPrazo(this)">🗑 Excluir</button></span><button class="btn sec" onclick="fechar('m-prazo')">Fechar</button><button class="btn" onclick="salvarPrazo()">Salvar prazo</button></div>
 </div></div>
 
 <div class="toast" id="toast"></div>
@@ -546,6 +549,31 @@ function agEventos(){
 }
 function agClique(id,pid){editarPrazo(id)}
 let agAbertos=new Set();
+function agFecharMenus(){document.querySelectorAll('.ag-pop').forEach(p=>p.remove())}
+document.addEventListener('click',e=>{if(!e.target.closest('.ag-menu'))agFecharMenus()});
+function agMenu(id,b){const ja=b.parentNode.querySelector('.ag-pop');agFecharMenus();if(ja)return;
+  const z=agPrazos.find(x=>x.id===id);if(!z)return;const aud=!!(z.evento||z.eh_audiencia);
+  const PK='onclick="try{this.showPicker()}catch(e){}"';
+  const d=document.createElement('div');d.className='ag-pop';
+  d.innerHTML=`<div class="ag-pop-t">Reagendar</div>
+   ${aud?`<label>Data<input type="date" id="rg-ev-${id}" value="${(z.evento||z.vencimento||'').slice(0,10)}" ${PK}></label><label>Hora<input type="time" id="rg-h-${id}" value="${(z.hora||'').slice(0,5)}"></label>`
+        :`<label>Prazo interno<input type="date" id="rg-i-${id}" value="${(z.prazo_interno||'').slice(0,10)}" ${PK}></label><label>Prazo fatal<input type="date" id="rg-v-${id}" value="${(z.vencimento||'').slice(0,10)}" ${PK} oninput="rgFatal(${id})"></label>`}
+   <button class="btn peq" onclick="agReagendar(${id},${aud})">Salvar nova data</button>
+   <hr><button class="lnk" onclick="agFecharMenus();editarPrazo(${id})">✎ Editar tudo</button>
+   ${z.status==='aberto'?`<button class="lnk" onclick="agCancelar(${id})">⊘ Cancelar prazo</button>`:`<button class="lnk" onclick="agReabrir(${id})">↺ Reabrir</button>`}
+   <button class="lnk perigo" id="rg-del-${id}" onclick="agExcluir(${id},this)">🗑 Excluir</button>`;
+  b.parentNode.appendChild(d)}
+function rgFatal(id){const v=$('rg-v-'+id).value;if(!v)return;const d=new Date(v+'T12:00:00Z');do{d.setUTCDate(d.getUTCDate()-1)}while([0,6].includes(d.getUTCDay()));$('rg-i-'+id).value=isoD(d)}
+async function agReagendar(id,aud){try{
+  const body=aud?{evento:$('rg-ev-'+id).value,hora:$('rg-h-'+id).value||null}:{prazo_interno:$('rg-i-'+id).value,vencimento:$('rg-v-'+id).value};
+  await api('/api/prazos/'+id+'/datas',{method:'PATCH',body});agFecharMenus();toast('Reagendado.');carregarAgenda()}catch(e){if(e.message!=='login')toast(e.message)}}
+async function zCancelarPrazo(){const id=zEdit;if(!id)return;fechar('m-prazo');await agCancelar(id)}
+async function zExcluirPrazo(b){const id=zEdit;if(!id)return;if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Clique de novo para excluir';return}
+  await api('/api/prazos/'+id,{method:'DELETE'});fechar('m-prazo');toast('Prazo excluído.');carregarAgenda();if(fichaAtual&&$('m-ficha').classList.contains('on'))verProcesso(fichaAtual)}
+async function agCancelar(id){await api('/api/prazos/'+id,{method:'PATCH',body:{status:'descartado'}});agFecharMenus();toast('Prazo cancelado (fica em Baixados).');carregarAgenda()}
+async function agReabrir(id){await api('/api/prazos/'+id,{method:'PATCH',body:{status:'aberto'}});agFecharMenus();toast('Prazo reaberto.');carregarAgenda()}
+async function agExcluir(id,b){if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Clique de novo para excluir de vez';return}
+  await api('/api/prazos/'+id,{method:'DELETE'});agFecharMenus();agAbertos.delete(id);toast('Prazo excluído.');carregarAgenda()}
 async function agBaixar(id,b){const z=agPrazos.find(x=>x.id===id);if(!z)return;
   if(z.status!=='aberto'){await api('/api/prazos/'+id,{method:'PATCH',body:{status:'aberto'}});toast('Prazo reaberto.');carregarAgenda();carregarPrazos();return}
   b.classList.add('on');document.querySelectorAll('.ag-row[data-z="'+id+'"]').forEach(r=>r.classList.add('sumindo'));
@@ -610,11 +638,11 @@ function desenharLista(ev,hoje){
     const tit=(atr?'⚠ ATRASADO · ':d===hoje?'Hoje · ':'')+dt.toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit',year:'numeric'});
     const sem=dt.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','');
     return grupos[d].map(e=>{const z=e.z;const ab=agAbertos.has(z.id);const atrE=atr&&e.c!=='feito';return `<div class="ag-row ${e.c==='feito'?'baixado':atrE?'atr':d===hoje?'hoje':''}" data-z="${z.id}" onclick="agToggle(${z.id})">
-      <span class="ag-data"><b>${br(d)}</b><small>${e.c==='feito'?(z.status==='descartado'?'descartado':'cumprido'):atr?'⚠ atrasado':d===hoje?'hoje':sem}</small></span>
+      <span class="ag-data"><b>${br(d)}</b><small>${e.c==='feito'?(z.status==='descartado'?'cancelado':'cumprido'):atr?'⚠ atrasado':d===hoje?'hoje':sem}</small></span>
       <span class="ag-e ${e.c==='feito'?'feito':e.k}" style="text-align:center">${e.k==='pint'?'interno':e.k==='fat'?'fatal':'audiência'+(z.hora?' '+z.hora.slice(0,5):'')}</span>
       <span><b>${esc(z.descricao)}</b> ${z.peticao_url?'<span title="Minuta pronta">📄</span>':''}${z.resumo?'<span title="Com entendimento">💡</span>':''}${z.observacoes?`<div class="mut">${esc(z.observacoes)}</div>`:''}</span>
       <span>${agPartes(z)}<div class="mut" style="font-size:12px"><span class="mono">${esc(z.numero_formatado||'sem processo')}</span>${z.orgao?' · '+esc(z.orgao):''}</div></span>
-      <span style="white-space:nowrap;display:flex;gap:8px;align-items:center" onclick="event.stopPropagation()"><button class="btn sec peq" onclick="editarPrazo(${z.id})" title="Editar">✎</button><button class="ag-ok ${z.status!=='aberto'?'on':''}" title="${z.status==='aberto'?'Marcar como cumprido':'Baixado ('+z.status+') — clique para reabrir'}" onclick="agBaixar(${z.id},this)">✓</button></span></div>
+      <span style="white-space:nowrap;display:flex;gap:8px;align-items:center" onclick="event.stopPropagation()"><span class="ag-menu"><button class="btn sec peq" onclick="agMenu(${z.id},this)" title="Reagendar, editar, cancelar ou excluir">⋯</button></span><button class="ag-ok ${z.status!=='aberto'?'on':''}" title="${z.status==='aberto'?'Marcar como cumprido':'Baixado ('+z.status+') — clique para reabrir'}" onclick="agBaixar(${z.id},this)">✓</button></span></div>
       ${ab?agDetalhe(z):''}`}).join('')}).join(''):'<div class="vazio">Nenhum prazo ou audiência em aberto.</div>';
 }
 function desenharAgenda(){
@@ -655,14 +683,14 @@ let zEdit=null,fichaPrazos=[];
 function editarPrazo(id){
   const z=agPrazos.find(x=>x.id===id)||prazos.find(x=>x.id===id)||(fichaPrazos||[]).find(x=>x.id===id);if(!z)return;
   novoPrazo(z.processo_id,{tipo:z.descricao,dias:z.dias,data_publicacao:z.data_publicacao});
-  zEdit=id;$('z-titulo').textContent='Editar prazo';
+  zEdit=id;$('z-titulo').textContent='Editar prazo';$('z-acoes-ed').style.display='';$('z-del').textContent='🗑 Excluir';delete $('z-del').dataset.ok;
   $('z-portal').value=z.data_portal||'';portalCor($('z-portal'));$('z-obs').value=z.observacoes||'';
   $('z-ev').value=z.evento||'';$('z-hora').value=z.hora||'';$('z-end').value=z.endereco||'';$('z-link').value=z.link_audiencia||'';
   if(z.dias){$('z-venc').value=z.vencimento;$('z-interno').value=z.prazo_interno;$('z-venc').dataset.m=1;$('z-interno').dataset.m=1}
   tipoEscolhido('z');
 }
 function novoPrazo(pid,dados={}){
-  zEdit=null;$('z-titulo').textContent='Novo prazo';
+  zEdit=null;$('z-titulo').textContent='Novo prazo';$('z-acoes-ed').style.display='none';
   $('z-proc').innerHTML='<option value="">— sem processo vinculado —</option>'+processos.map(p=>`<option value="${p.id}" data-area="${p.area}">${esc(p.numero_formatado)} — ${esc(p.cliente||'')}</option>`).join('');
   $('z-proc').value=pid||'';$('z-tipo').value=dados.tipo||'';$('z-tipo-erro').textContent='';$('z-dias').value=dados.dias||'';$('z-cont').value='uteis';zLimpa();$('z-venc').value='';$('z-interno').value='';
   $('z-ev').value='';$('z-hora').value='';$('z-link').value='';$('z-end').value='';

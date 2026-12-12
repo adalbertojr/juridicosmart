@@ -729,6 +729,31 @@ def receber_copia():
     return jsonify({"ok": True})
 
 
+@app.route("/api/prazos/<int:zid>/datas", methods=["PATCH"])
+@login_requerido()
+def reagendar_prazo(zid):
+    """Reagenda: novo prazo interno/fatal (ou nova data e hora da audiência)."""
+    d = request.json or {}
+    ok = lambda v: bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v or "")))
+    z = db.one("SELECT * FROM prazos WHERE id = ?", zid)
+    if not z:
+        return erro("Prazo não encontrado.", 404)
+    if d.get("evento"):
+        if not ok(d["evento"]):
+            return erro("Data inválida.")
+        db.q("UPDATE prazos SET evento = ?, vencimento = ?, prazo_interno = ?, hora = COALESCE(?, hora), status = 'aberto', atualizado_em = ? WHERE id = ?",
+             d["evento"], d["evento"], d["evento"], d.get("hora") or None, agora(), zid)
+        return jsonify({"ok": True})
+    venc, interno = d.get("vencimento"), d.get("prazo_interno")
+    if not ok(venc) or not ok(interno):
+        return erro("Informe o prazo interno e o prazo fatal.")
+    if interno > venc:
+        return erro("O prazo interno não pode ser depois do prazo fatal.")
+    db.q("UPDATE prazos SET vencimento = ?, prazo_interno = ?, status = 'aberto', atualizado_em = ? WHERE id = ?",
+         venc, interno, agora(), zid)
+    return jsonify({"ok": True})
+
+
 @app.route("/api/prazos/<int:zid>/notas", methods=["PATCH"])
 @login_requerido(permite_robo=True)
 def notas_prazo(zid):
