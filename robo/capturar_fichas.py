@@ -355,6 +355,41 @@ def pendentes(tok, fila=False):
     return r.json(), tok
 
 
+def enviar_tecnojuris(tok, dias=5):
+    """Manda ao site o que a rotina das 8h leu no TecnoJuris (publicacoes.json), para o confronto com o Diário."""
+    import json
+    from datetime import date, timedelta
+    from pathlib import Path
+    pastas = [Path(r"G:\Drives compartilhados\Operacional\RoboJuridico"), config.BASE / "dados", config.DADOS / "tecnojuris"]
+    controle = config.BASE / "logs" / "tecnojuris_enviados.json"
+    try:
+        enviados = json.loads(controle.read_text(encoding="utf-8"))
+    except Exception:
+        enviados = {}
+    for k in range(dias):
+        dia = (date.today() - timedelta(days=k)).isoformat()
+        for base in pastas:
+            arq = base / dia / "publicacoes.json"
+            if not arq.exists():
+                continue
+            marca = f"{arq}|{arq.stat().st_mtime}"
+            if enviados.get(str(arq)) == marca:
+                continue
+            try:
+                itens = json.loads(arq.read_text(encoding="utf-8"))
+                r = requests.post(f"{SERVIDOR}/api/robo/tecnojuris", json={"itens": itens}, headers=_hdr(tok), timeout=120)
+                if r.ok:
+                    enviados[str(arq)] = marca
+                    log(f"TecnoJuris {dia}: {r.json().get('novas')} nova(s) de {len(itens)}")
+            except Exception as e:
+                log(f"[aviso] TecnoJuris {dia}: {str(e)[:120]}")
+    try:
+        controle.parent.mkdir(exist_ok=True)
+        controle.write_text(json.dumps(enviados), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def vigiar():
     """Fica ligado: a cada minuto avisa o site que está vivo e atende o botão Capturar."""
     import time
@@ -363,6 +398,7 @@ def vigiar():
     while True:
         try:
             requests.get(f"{SERVIDOR}/api/robo/status?vigia=1", headers=_hdr(tok), timeout=120)
+            enviar_tecnojuris(tok)
             pend, tok = pendentes(tok, fila=True)
             if pend:
                 log(f"{len(pend)} processo(s) na fila de captura.")
@@ -376,6 +412,7 @@ def main():
     if "--vigiar" in sys.argv:
         return vigiar()
     tok = token()
+    enviar_tecnojuris(tok)
     pend, tok = pendentes(tok, fila="--fila" in sys.argv)
     print(f"{len(pend)} processo(s) para completar/atualizar.")
     processar(pend, tok)

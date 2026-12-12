@@ -797,6 +797,9 @@ def _salvar_intimacoes_djen(itens):
             continue
         if (f.get("disponibilizacao") or "") < (config("captura_desde") or ""):
             continue
+        if raw.get("id"):
+            db.q("INSERT OR IGNORE INTO djen_ids (comunicacao_id, intimacao_id, processo, disponibilizacao) VALUES (?, ?, ?, ?)",
+                 str(raw["id"]), f["id"], f["processo"], f["disponibilizacao"])
         if f["id"] in existentes or db.one("SELECT id FROM intimacoes WHERE id = ?", f["id"]):
             existentes.add(f["id"])
             continue
@@ -942,6 +945,95 @@ def status_intimacao(iid):
 @login_requerido()
 def listar_orgaos():
     return jsonify(db.q("SELECT * FROM orgaos ORDER BY nome"))
+
+
+# ---------------------------------------------------------------- conferência Diário x TecnoJuris
+def _iso_br(d):
+    m = re.match(r"(\d{2})/(\d{2})/(\d{4})", str(d or ""))
+    return f"{m.group(3)}-{m.group(2)}-{m.group(1)}" if m else (str(d)[:10] if d else None)
+
+
+@app.route("/api/robo/tecnojuris", methods=["POST"])
+@login_requerido(permite_robo=True)
+def receber_tecnojuris():
+    """O robô manda o que leu no TecnoJuris (publicacoes.json da rotina)."""
+    itens = (request.json or {}).get("itens") or []
+    novas = 0
+    for p in itens:
+        numero = re.sub(r"\D", "", p.get("processo") or "")
+        chave = "tj-" + (str(p.get("numero_tecnojuris") or "") or
+                         hashlib.sha1((p.get("texto_bruto") or p.get("conteudo") or "").encode()).hexdigest()[:16])
+        r = db.q("SELECT chave FROM tj_publicacoes WHERE chave = ?", chave)
+        if r:
+            continue
+        db.q("INSERT INTO tj_publicacoes (chave, processo, disponibilizacao, publicacao, diario, orgao, tipo, comunicacao_id, "
+             "conteudo, recebido_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", chave, numero,
+             _iso_br(p.get("disponibilizacao")), _iso_br(p.get("publicacao")), p.get("diario"), p.get("orgao"),
+             p.get("tipo"), str(p.get("comunicacao_id") or "") or None, (p.get("conteudo") or "")[:8000], agora())
+        novas += 1
+    db.q("INSERT OR REPLACE INTO config (chave, valor) VALUES ('tecnojuris_recebido_em', ?)", agora())
+    return jsonify({"ok": True, "recebidas": len(itens), "novas": novas})
+
+
+@app.route("/api/conferencia")
+@login_requerido()
+def conferencia():
+    desde = request.args.get("desde") or config("captura_desde")
+    dj = db.q("SELECT d.comunicacao_id, d.intimacao_id, d.processo, d.disponibilizacao, i.dados FROM djen_ids d "
+              "LEFT JOIN intimacoes i ON i.id = d.intimacao_id WHERE d.disponibilizacao >= ?", desde)
+    tj = db.q("SELECT * FROM tj_publicacoes WHERE disponibilizacao >= ?", desde)
+    ids_dj = {x["comunicacao_id"] for x in dj}
+    chave_dj = {(x["processo"], x["disponibilizacao"]) for x in dj}
+    casados_dj = set()
+    ambos, so_tj = 0, []
+    for t in tj:
+        if t["comunicacao_id"] and t["comunicacao_id"] in ids_dj:
+            ambos += 1; casados_dj.add(t["comunicacao_id"]); continue
+        if (t["processo"], t["disponibilizacao"]) in chave_dj:
+            ambos += 1
+            casados_dj.update(x["comunicacao_id"] for x in dj if (x["processo"], x["disponibilizacao"]) ==
+                              (t["processo"], t["disponibilizacao"]))
+            continue
+        so_tj.append({k: t[k] for k in ("chave", "processo", "disponibilizacao", "publicacao", "diario", "orgao", "tipo",
+                                        "importada")} | {"numero_formatado": datajud.formatar(t["processo"]),
+                                                         "conteudo": (t["conteudo"] or "")[:600]})
+    chave_tj = {(t["processo"], t["disponibilizacao"]) for t in tj}
+    so_dj, vistos = [], set()
+    for x in dj:
+        if x["comunicacao_id"] in casados_dj or (x["processo"], x["disponibilizacao"]) in chave_tj:
+            continue
+        if x["intimacao_id"] in vistos:
+            continue
+        vistos.add(x["intimacao_id"])
+        try:
+            d = json.loads(x["dados"] or "{}")
+        except ValueError:
+            d = {}
+        so_dj.append({"intimacao_id": x["intimacao_id"], "processo": x["processo"], "disponibilizacao": x["disponibilizacao"],
+                      "numero_formatado": datajud.formatar(x["processo"]), "orgao": d.get("orgao"),
+                      "tipo_documento": d.get("tipo_documento")})
+    return jsonify({"desde": desde, "djen": len({x["intimacao_id"] for x in dj}), "tecnojuris": len(tj), "ambos": ambos,
+                    "so_djen": so_dj, "so_tecnojuris": so_tj, "tecnojuris_recebido_em": config("tecnojuris_recebido_em")})
+
+
+@app.route("/api/conferencia/importar/<chave>", methods=["POST"])
+@login_requerido()
+def importar_tj(chave):
+    """Publicação que só o TecnoJuris trouxe vira intimação a tratar."""
+    t = db.one("SELECT * FROM tj_publicacoes WHERE chave = ?", chave)
+    if not t:
+        return erro("Publicação não encontrada.", 404)
+    area = "trabalhista" if (t["processo"] or "")[13:14] == "5" else "civel"
+    pub = t["publicacao"] or (intim.data_publicacao(t["disponibilizacao"]) if t["disponibilizacao"] else None)
+    item = {"id": chave, "processo": t["processo"], "numero_formatado": datajud.formatar(t["processo"]),
+            "tribunal": datajud.info_numero(t["processo"])["tribunal"] if len(t["processo"] or "") == 20 else "",
+            "area": area, "orgao": t["orgao"], "classe": "", "tipo_documento": t["tipo"], "disponibilizacao": t["disponibilizacao"],
+            "publicacao": pub, "partes": [], "intimados": [], "texto": t["conteudo"], "link": None, "fonte": f"TecnoJuris ({t['diario'] or ''})"}
+    item["sugestao"] = _sugestao(item)
+    db.q("INSERT OR IGNORE INTO intimacoes (id, dados, status, criado_em, processo, disponibilizacao) VALUES (?, ?, 'pendente', ?, ?, ?)",
+         chave, json.dumps(item, ensure_ascii=False), agora(), t["processo"], t["disponibilizacao"])
+    db.q("UPDATE tj_publicacoes SET importada = 1 WHERE chave = ?", chave)
+    return jsonify({"ok": True})
 
 
 # ---------------------------------------------------------------- agenda (Google Agenda)

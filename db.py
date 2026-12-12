@@ -161,6 +161,23 @@ SCHEMA = [
         ativo INTEGER DEFAULT 1,
         criado_em TEXT)""",
     """CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT)""",
+    """CREATE TABLE IF NOT EXISTS djen_ids (
+        comunicacao_id TEXT PRIMARY KEY,      -- id da comunicação no Diário Nacional
+        intimacao_id TEXT,
+        processo TEXT,
+        disponibilizacao TEXT)""",
+    """CREATE TABLE IF NOT EXISTS tj_publicacoes (
+        chave TEXT PRIMARY KEY,               -- nº do TecnoJuris (ou hash do texto)
+        processo TEXT,
+        disponibilizacao TEXT,
+        publicacao TEXT,
+        diario TEXT,
+        orgao TEXT,
+        tipo TEXT,
+        comunicacao_id TEXT,
+        conteudo TEXT,
+        importada INTEGER DEFAULT 0,
+        recebido_em TEXT)""",
     """CREATE TABLE IF NOT EXISTS orgaos (
         nome TEXT PRIMARY KEY,
         endereco TEXT,
