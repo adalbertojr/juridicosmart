@@ -692,9 +692,39 @@ def listar_prazos():
              LEFT JOIN processos p ON p.id = pz.processo_id LEFT JOIN clientes c ON c.id = p.cliente_id"""
     rows = db.q(sql + " WHERE pz.status = ? ORDER BY pz.prazo_interno", status) if status != "todos" \
         else db.q(sql + " ORDER BY pz.prazo_interno DESC")
+    ids = {r["intimacao_id"] for r in rows if r.get("intimacao_id")}
+    intims = {}
+    if ids:
+        marcas = ",".join("?" * len(ids))
+        for i in db.q(f"SELECT id, dados FROM intimacoes WHERE id IN ({marcas})", *ids):
+            try:
+                intims[i["id"]] = json.loads(i["dados"])
+            except (TypeError, ValueError):
+                pass
     for r in rows:
         r["numero_formatado"] = datajud.formatar(r.get("numero"))
+        it = intims.get(r.get("intimacao_id"))
+        if it:  # o que a agenda mostra: partes com advogados e o texto da intimação
+            r["partes"] = it.get("partes") if isinstance(it.get("partes"), list) else []
+            r["intimacao_texto"] = (it.get("texto") or "")[:6000]
+            r["intimacao_link"] = it.get("link")
+            r["intimacao_disp"] = it.get("disponibilizacao")
     return jsonify(rows)
+
+
+@app.route("/api/prazos/<int:zid>/notas", methods=["PATCH"])
+@login_requerido(permite_robo=True)
+def notas_prazo(zid):
+    """Entendimento, providências e link da minuta (preenchidos por você ou pelo Claude)."""
+    d = request.json or {}
+    sets, args = [], []
+    for c in ("resumo", "providencias", "peticao_url"):
+        if c in d:
+            sets.append(f"{c} = ?"); args.append((d[c] or "").strip() or None)
+    if not sets:
+        return erro("Nada para gravar.")
+    db.q(f"UPDATE prazos SET {', '.join(sets)}, atualizado_em = ? WHERE id = ?", *args, agora(), zid)
+    return jsonify({"ok": True})
 
 
 @app.route("/api/prazos", methods=["POST"])
