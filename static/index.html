@@ -67,6 +67,7 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
   </nav>
   <button class="sair" onclick="sair()">Sair</button>
 </header>
+<div id="rede" style="display:none;padding:6px 24px;font-size:13px"></div>
 <main>
   <section id="s-capturar" style="display:none">
     <div class="bar"><h2>Capturar processos</h2><span class="mut" id="vigia-st"></span></div>
@@ -174,11 +175,34 @@ function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';cle
 function abrir(id){$(id).classList.add('on')}function fechar(id){$(id).classList.remove('on')}
 document.querySelectorAll('.fundo').forEach(f=>f.addEventListener('click',e=>{if(e.target===f)f.classList.remove('on')}));
 
+/* cópia local: a tela abre na hora com a última versão gravada e atualiza em seguida;
+   se o servidor ou a internet falhar, continua mostrando a última versão */
+let soCache=false,semRede=false;
+const CK='js:';
+function guardar(url,j){try{localStorage.setItem(CK+url,JSON.stringify({t:Date.now(),j}))}catch(e){}}
+function lerCache(url){try{return JSON.parse(localStorage.getItem(CK+url)||'null')}catch(e){return null}}
+function limparCache(){try{Object.keys(localStorage).filter(k=>k.startsWith(CK)).forEach(k=>localStorage.removeItem(k))}catch(e){}}
+function hora(t){return new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}
+function aviso(txt,cor){const r=$('rede');if(!txt){r.style.display='none';return}r.style.display='block';r.style.background=cor||'#fff7e0';r.innerHTML=txt}
 async function api(url,opt={}){
-  const r=await fetch(url,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...opt,body:opt.body?JSON.stringify(opt.body):undefined});
-  if(r.status===401){mostrarLogin();throw new Error('login')}
+  const get=!opt.method||opt.method==='GET';
+  if(get&&soCache){const c=lerCache(url);if(c)return c.j;throw new Error('semcache')}
+  let r;
+  try{r=await fetch(url,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...opt,body:opt.body?JSON.stringify(opt.body):undefined})}
+  catch(e){r=null}
+  if(r&&r.status===401){mostrarLogin();throw new Error('login')}
+  if(!r||r.status>=500){
+    const c=get&&lerCache(url);
+    semRede=true;
+    aviso(`⚠ Sem resposta do servidor${r?' ('+r.status+')':' (internet ou servidor fora)'}. ${c?'Mostrando a última versão gravada ('+hora(c.t)+'). ':''}Os dados não se perdem: ficam gravados no banco e no seu navegador. Tento de novo sozinho.`,'#fde8e8');
+    if(!window._retry)window._retry=setTimeout(()=>{window._retry=null;Promise.allSettled([carregarProcessos(),carregarPrazos(),carregarIntimacoes()])},60e3);
+    if(c)return c.j;
+    throw new Error('Sem conexão com o servidor. Tente de novo em instantes.');
+  }
   const j=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(j.erro||'Erro '+r.status);
+  if(get)guardar(url,j);
+  if(semRede){semRede=false;aviso('')}
   return j;
 }
 function mostrarLogin(){$('app').style.display='none';$('login').style.display='block'}
@@ -187,13 +211,28 @@ async function entrar(){
   try{await api('/api/login',{method:'POST',body:{usuario:$('lu').value,senha:$('ls').value}});$('ls').value='';iniciar()}
   catch(e){if(e.message!=='login')$('lerro').textContent=e.message;else $('lerro').textContent='Usuário ou senha incorretos.'}
 }
-async function sair(){await api('/api/logout',{method:'POST'});mostrarLogin()}
+async function sair(){await api('/api/logout',{method:'POST'});limparCache();mostrarLogin()}
 async function iniciar(){
-  const me=await fetch('/api/me',{credentials:'same-origin'}).then(r=>r.json());
-  if(!me.usuario)return mostrarLogin();
+  // 1) abre na hora com a cópia gravada no navegador
+  if(lerCache('/api/tipos')){
+    $('login').style.display='none';$('app').style.display='block';
+    soCache=true;
+    await carregarTipos().catch(()=>{});
+    await Promise.allSettled([carregarProcessos(),carregarPrazos(),carregarIntimacoes()]);
+    soCache=false;
+    const c=lerCache('/api/intimacoes?status=pendente');
+    aviso(`↻ Mostrando o que foi gravado em ${c?hora(c.t):'—'}; atualizando com o servidor…`,'#eef4fb');
+  }
+  // 2) confere a sessão e busca a versão atual
+  let me={};
+  try{me=await fetch('/api/me',{credentials:'same-origin'}).then(r=>r.json())}catch(e){
+    if(lerCache('/api/tipos')){aviso('⚠ Sem conexão com o servidor. Mostrando a última versão gravada. Tento de novo em 1 minuto.','#fde8e8');setTimeout(iniciar,60e3);return}
+  }
+  if(!me.usuario){limparCache();return mostrarLogin()}
   $('login').style.display='none';$('app').style.display='block';
   await carregarTipos();
   await Promise.all([carregarProcessos(),carregarPrazos(),carregarIntimacoes()]);
+  if(!semRede)aviso('');
   setTimeout(()=>buscarDiario(false),1500);
   setTimeout(atualizarDiarioSozinho,6000);
   setInterval(()=>buscarDiario(false),30*60e3);

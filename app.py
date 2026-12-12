@@ -773,16 +773,23 @@ def criar_tipo():
 
 
 # ---------------------------------------------------------------- intimações (Diário Nacional)
-def _sugestao(item):
-    proc = db.one("SELECT polo FROM processos WHERE numero = ?", re.sub(r"\D", "", str(item.get("processo") or "")))
-    polo = (proc or {}).get("polo") or intim.nosso_polo(item.get("partes") if isinstance(item.get("partes"), list) else [])
+def _caches_sugestao():
+    """Tudo o que a sugestão consulta, lido de uma vez (cada consulta ao banco custa uma ida à internet)."""
+    return {"tipos": {t["nome"]: t for t in db.q("SELECT id, nome, dias FROM tipos_ato")},
+            "orgaos": {o["nome"]: o["endereco"] for o in db.q("SELECT nome, endereco FROM orgaos")},
+            "polos": {p["numero"]: p["polo"] for p in db.q("SELECT numero, polo FROM processos")}}
+
+
+def _sugestao(item, cache=None):
+    cache = cache or _caches_sugestao()
+    numero = re.sub(r"\D", "", str(item.get("processo") or ""))
+    polo = cache["polos"].get(numero) or intim.nosso_polo(item.get("partes") if isinstance(item.get("partes"), list) else [])
     sug = intim.sugerir(item["texto"], item.get("tipo_documento"), item.get("area"), polo)
-    t = db.one("SELECT id, dias FROM tipos_ato WHERE nome = ?", sug["tipo"])
+    t = cache["tipos"].get(sug["tipo"])
     sug["tipo_id"] = (t or {}).get("id")
     sug["dias"] = sug["dias_texto"] if sug["dias_texto"] is not None else (t or {}).get("dias")
     if not sug.get("endereco") and item.get("orgao"):
-        o = db.one("SELECT endereco FROM orgaos WHERE nome = ?", item["orgao"])
-        sug["endereco"] = (o or {}).get("endereco")
+        sug["endereco"] = cache["orgaos"].get(item["orgao"])
     return sug
 
 
@@ -855,6 +862,7 @@ def listar_intimacoes():
     procs = {p["numero"]: p for p in db.q("SELECT p.id, p.numero, p.polo, c.nome AS cliente FROM processos p "
                                           "LEFT JOIN clientes c ON c.id = p.cliente_id")}
     out = []
+    cache = _caches_sugestao() if status == "pendente" else None
     for row in rows:
         try:
             item = json.loads(row["dados"])
@@ -864,7 +872,7 @@ def listar_intimacoes():
         item["status"] = row["status"]
         item["prazo_id"] = row["prazo_id"]
         if row["status"] == "pendente" and item.get("sugestao") and item.get("texto"):
-            item["sugestao"] = _sugestao(item)  # regras sempre atualizadas
+            item["sugestao"] = _sugestao(item, cache)  # regras sempre atualizadas
         p = procs.get(re.sub(r"\D", "", str(item.get("processo") or "")))
         item["processo_id"] = (p or {}).get("id")
         item["cliente"] = (p or {}).get("cliente")
