@@ -687,7 +687,8 @@ def calcular_prazo():
 @login_requerido()
 def listar_prazos():
     status = request.args.get("status", "aberto")
-    sql = """SELECT pz.*, p.numero, p.area, p.orgao, c.nome AS cliente, t.audiencia AS eh_audiencia FROM prazos pz
+    sql = """SELECT pz.*, p.numero, p.area, p.orgao, p.polo_ativo, p.polo_passivo, p.parte_contraria,
+             c.nome AS cliente, t.audiencia AS eh_audiencia FROM prazos pz
              LEFT JOIN tipos_ato t ON t.id = pz.tipo_id
              LEFT JOIN processos p ON p.id = pz.processo_id LEFT JOIN clientes c ON c.id = p.cliente_id"""
     rows = db.q(sql + " WHERE pz.status = ? ORDER BY pz.prazo_interno", status) if status != "todos" \
@@ -709,6 +710,7 @@ def listar_prazos():
             r["intimacao_texto"] = (it.get("texto") or "")[:6000]
             r["intimacao_link"] = it.get("link")
             r["intimacao_disp"] = it.get("disponibilizacao")
+            r["orgao"] = r.get("orgao") or it.get("orgao")
     return jsonify(rows)
 
 

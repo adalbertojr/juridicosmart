@@ -52,6 +52,8 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .ag-row{display:grid;grid-template-columns:124px minmax(0,1.3fr) minmax(0,1.6fr) auto;gap:10px;align-items:center;padding:6px 4px;border-bottom:1px solid #eef0f3;font-size:13px;cursor:pointer}.ag-row:hover{background:#f6f9fd}
 .ag-det{background:#f8fafd;border:1px solid var(--borda);border-top:0;padding:8px 12px 10px;font-size:13px;margin-bottom:6px}
 .ag-det h4{font-size:11px;text-transform:uppercase;color:var(--cinza);margin:8px 0 3px;letter-spacing:.3px}
+.ag-txt{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#fff;border:1px solid var(--borda);border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.5;max-height:320px;overflow:auto}
+.ag-det input{width:100%}
 .ag-det-g{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ag-det textarea{width:100%;font:inherit;font-size:13px}
 .ag-k{border-radius:4px;padding:1px 6px;margin-right:2px}
 .ag-l{background:#fff;border:1px solid var(--borda);border-radius:8px;padding:8px 10px;font-size:13px}
@@ -523,20 +525,26 @@ function agEventos(){
 function agClique(id,pid){editarPrazo(id)}
 let agAbertos=new Set();
 function agToggle(id){agAbertos.has(id)?agAbertos.delete(id):agAbertos.add(id);desenharAgenda()}
-function agDetalhe(z){const partes=(z.partes||[]).map(p=>`<div><b>${esc(p.papel)}:</b> ${esc(p.nome)}${(p.advogados||[]).length?` <span class="mut">— adv.: ${p.advogados.map(a=>/70659/.test(a)?`<b style="color:var(--azul2)">${esc(a)}</b>`:esc(a)).join('; ')}</span>`:''}</div>`).join('');
+function agPartes(z){
+  const ps=(z.partes||[]).filter(p=>p&&p.nome);
+  const lado=pp=>ps.filter(p=>djPolo(p.papel)===pp).map(p=>p.nome);
+  let at=lado('ativo'),pa=lado('passivo');
+  if(!at.length&&!pa.length){at=z.polo_ativo?[z.polo_ativo.replace(/\s*\([^)]*\)/g,'')]:[];pa=z.polo_passivo?[z.polo_passivo.replace(/\s*\([^)]*\)/g,'')]:[]}
+  const j=l=>l.length>2?esc(l[0])+` e outros (${l.length-1})`:l.map(esc).join(', ');
+  const txt=(at.length||pa.length)?`${j(at)||'—'} <span class="mut">x</span> ${j(pa)||'—'}`:esc(z.cliente||z.parte_contraria||'');
+  return `<div style="font-size:13px">${txt}</div>`}
+function djPolo(papel){const p=String(papel||'').toUpperCase();
+  if(/^(RÉU|REU|RÉ)(\s|$)/.test(p)||/^(RECLAMAD|REQUERID|EXECUTAD|EMBARGAD|IMPETRAD|AGRAVAD|RECORRID|APELAD|DEVEDOR|POLO PASSIVO)/.test(p))return 'passivo';
+  if(/^(AUTOR|RECLAMANTE|REQUERENTE|EXEQUENTE|EMBARGANTE|IMPETRANTE|AGRAVANTE|RECORRENTE|APELANTE|CREDOR|POLO ATIVO)/.test(p))return 'ativo';return null}
+function agDetalhe(z){
   return `<div class="ag-det" onclick="event.stopPropagation()">
-   <div class="ag-det-g">
-    <div><h4>Partes e advogados</h4>${partes||`<div class="mut">${z.processo_id?'Veja a ficha do processo.':'Sem processo vinculado.'}</div>`}${z.processo_id?`<a href="#" onclick="verProcesso(${z.processo_id});return false">abrir ficha</a>`:''}</div>
-    <div><h4>Minuta / petição</h4>${z.peticao_url?`<a href="${esc(z.peticao_url)}" target="_blank" rel="noopener">📄 Abrir a minuta</a>`:'<div class="mut">Ainda não feita.</div>'}
-      <input id="ag-pet-${z.id}" value="${esc(z.peticao_url||'')}" placeholder="Link da minuta (Docs, Drive…)" style="margin-top:4px"></div>
-   </div>
-   <h4>Intimação ${z.intimacao_disp?`<span class="mut" style="text-transform:none;font-weight:400">disponibilizada em ${br(z.intimacao_disp)}, publicada em ${br(z.data_publicacao)}</span>`:''}</h4>
-   ${z.intimacao_texto?`<details><summary style="cursor:pointer;color:var(--azul2)">Ver o texto</summary><pre style="font-size:13px;max-height:300px">${esc(z.intimacao_texto)}</pre>${z.intimacao_link?`<a href="${esc(z.intimacao_link)}" target="_blank" rel="noopener">Abrir no tribunal</a>`:''}</details>`:'<div class="mut">Prazo lançado sem intimação vinculada.</div>'}
-   <div class="ag-det-g">
-    <div><h4>Entendimento (resumo)</h4><textarea id="ag-res-${z.id}" rows="3" placeholder="O que a intimação pede e como vamos agir">${esc(z.resumo||'')}</textarea></div>
-    <div><h4>O que foi feito</h4><textarea id="ag-prov-${z.id}" rows="3" placeholder="Providências tomadas, protocolos, contatos com o cliente">${esc(z.providencias||'')}</textarea></div>
-   </div>
-   <div style="text-align:right;margin-top:6px"><button class="btn peq" onclick="agSalvarNotas(${z.id})">Salvar anotações</button></div>
+   <h4>Intimação ${z.intimacao_disp?`<span class="mut" style="text-transform:none;font-weight:400">· disponibilizada em ${br(z.intimacao_disp)}, publicada em ${br(z.data_publicacao)}</span>`:''}</h4>
+   ${z.intimacao_texto?`<div class="ag-txt">${esc(z.intimacao_texto)}</div>${z.intimacao_link?`<a href="${esc(z.intimacao_link)}" target="_blank" rel="noopener">Abrir no tribunal</a>`:''}`:'<div class="mut">Prazo lançado sem intimação vinculada.</div>'}
+   <h4>Entendimento e sugestão</h4><textarea id="ag-res-${z.id}" rows="3" placeholder="O que a intimação pede e como sugiro agir">${esc(z.resumo||'')}</textarea>
+   <h4>Petição / minuta</h4>${z.peticao_url?`<a href="${esc(z.peticao_url)}" target="_blank" rel="noopener">📄 Abrir a minuta</a>`:'<span class="mut">Ainda não feita.</span>'}
+   <input id="ag-pet-${z.id}" value="${esc(z.peticao_url||'')}" placeholder="Link da minuta (Docs, Drive…)" style="margin-top:4px">
+   <h4>O que foi feito</h4><textarea id="ag-prov-${z.id}" rows="2" placeholder="Providências tomadas, protocolos, contatos com o cliente">${esc(z.providencias||'')}</textarea>
+   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">${z.processo_id?`<a href="#" onclick="verProcesso(${z.processo_id});return false">abrir ficha do processo</a>`:'<span></span>'}<button class="btn peq" onclick="agSalvarNotas(${z.id})">Salvar anotações</button></div>
   </div>`}
 async function agSalvarNotas(id){try{await api('/api/prazos/'+id+'/notas',{method:'PATCH',body:{resumo:$('ag-res-'+id).value,providencias:$('ag-prov-'+id).value,peticao_url:$('ag-pet-'+id).value}});toast('Anotações salvas.');carregarAgenda()}catch(e){if(e.message!=='login')toast(e.message)}}
 function desenharLista(ev,hoje){
@@ -549,7 +557,7 @@ function desenharLista(ev,hoje){
     return `<div class="ag-dia ${atr?'atr':d===hoje?'hoje':''}">${tit}</div>`+grupos[d].map(e=>{const z=e.z;const ab=agAbertos.has(z.id);return `<div class="ag-row" onclick="agToggle(${z.id})">
       <span class="ag-e ${e.c}" style="text-align:center">${e.c==='pint'?'interno':e.c==='fat'?'fatal':'audiência'+(z.hora?' '+z.hora.slice(0,5):'')}</span>
       <span><b>${esc(z.descricao)}</b> ${z.peticao_url?'<span title="Minuta pronta">📄</span>':''}${z.resumo?'<span title="Com entendimento">💡</span>':''}${z.observacoes?`<div class="mut">${esc(z.observacoes)}</div>`:''}</span>
-      <span>${esc(z.cliente||'')}${z.numero_formatado?`<div class="mut mono" style="font-size:12px">${esc(z.numero_formatado)}</div>`:'<div class="mut">sem processo</div>'}</span>
+      <span>${agPartes(z)}<div class="mut" style="font-size:12px"><span class="mono">${esc(z.numero_formatado||'sem processo')}</span>${z.orgao?' · '+esc(z.orgao):''}</div></span>
       <span style="white-space:nowrap" onclick="event.stopPropagation()"><button class="btn sec peq" onclick="editarPrazo(${z.id})">✎</button> <button class="btn peq" onclick="statusPrazo(${z.id},'cumprido')">Cumprido</button></span></div>
       ${ab?agDetalhe(z):''}`}).join('')}).join(''):'<div class="vazio">Nenhum prazo ou audiência em aberto.</div>';
 }
