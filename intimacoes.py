@@ -46,6 +46,7 @@ TIPOS_PADRAO = [
     ("Pagamento / cumprimento voluntário", 15, "uteis", "civel", None, 0),
     ("Depósito / pagamento (trabalhista)", 8, "uteis", "trabalhista", None, 0),
     ("Audiência", 0, "uteis", "ambas", None, 1),
+    ("Sessão de julgamento (pauta)", 0, "uteis", "ambas", None, 1),
     ("Perícia (comparecimento)", 0, "uteis", "ambas", None, 1),
     ("Ciência (sem prazo)", 0, "uteis", "ambas", None, 0),
 ]
@@ -114,6 +115,21 @@ def audiencia_no_texto(t):
     return {"data": dia, "hora": hora, "modo": modo, "link": link.group(0) if link else None}
 
 
+MESES = {"janeiro": 1, "fevereiro": 2, "marco": 3, "abril": 4, "maio": 5, "junho": 6, "julho": 7, "agosto": 8,
+         "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12}
+
+
+def data_por_extenso(t):
+    """'26 (vinte e seis) de novembro de 2025' ou '26 de novembro de 2025'."""
+    m = re.search(r"(\d{1,2})\s*(?:\([^)]*\)\s*)?de\s+([a-z]+)\s+de\s+(\d{4})", _sem_acento(t))
+    if not m or m.group(2) not in MESES:
+        return None
+    try:
+        return date(int(m.group(3)), MESES[m.group(2)], int(m.group(1))).isoformat()
+    except ValueError:
+        return None
+
+
 def endereco_no_texto(t):
     m = re.search(r"(?:endere[çc]o|local(?:\s+da\s+audi[eê]ncia)?)\s*:\s*([^\n]{10,180})", t or "", re.I)
     if m:
@@ -136,6 +152,18 @@ def sugerir(texto, tipo_documento, area, polo=None):
         return {"tipo": tipo, "dias_texto": dias, "motivo": motivo, "audiencia": aud if tipo in ("Audiência", "Perícia (comparecimento)") else None,
                 "endereco": end, "confianca": conf}
 
+    trib_sup = re.search(r"desta corte|tribunal superior do trabalho|\bdo tst\b|sumula n\.?\s*o?\s*\d+ desta", s)
+    if re.search(r"pauta de julgamento|julgara,? em sua proxima sessao|sessao (?:virtual|de julgamento|ordinaria)[^.]{0,80}(?:julgara|julgamento)", s):
+        dia = (aud or {}).get("data") or data_por_extenso(texto)
+        sessao = {"data": dia, "hora": (aud or {}).get("hora"), "modo": "virtual" if "virtual" in s else None, "link": None}
+        out = r("Sessão de julgamento (pauta)", "processo incluído em pauta: ver se cabe sustentação oral/memoriais", "alta")
+        out["audiencia"] = sessao if dia else None
+        return out
+    if ("acordao" in doc or re.search(r"^\s*acordao\b", s)) and trib_sup:
+        return r("Ciência (sem prazo)", "acórdão de tribunal superior: avaliar embargos ou recurso extraordinário", "baixa")
+    if re.search(r"julgo extint[ao]|declaro extint[ao]|extingo (?:o|a) (?:processo|execucao|cumprimento)", s) and \
+            re.search(r"art(?:igo)?\.?\s*924|pagamento|satisfeit|quitad", s):
+        return r("Ciência (sem prazo)", "sentença de extinção pelo pagamento (art. 924, II): conferir alvará/levantamento", "media")
     if aud and re.search(r"(designo|designada|redesignada|redesigno|pauta|incluido em pauta|fica[m]? designad|audiencia (?:inicial|una|de instrucao|de conciliacao|telepresencial|de julgamento))", s):
         return r("Audiência", "o texto designa audiência", "alta")
     if re.search(r"pericia (?:designada|sera realizada|agendada)|comparecer[^.]{0,60}pericia", s) and aud:

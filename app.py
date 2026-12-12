@@ -724,6 +724,31 @@ def apagar_prazo(zid):
     return jsonify({"ok": True})
 
 
+# ---------------------------------------------------------------- configuração
+CONFIG_PADRAO = {"captura_desde": "2026-12-10"}
+
+
+def config(chave):
+    row = db.one("SELECT valor FROM config WHERE chave = ?", chave)
+    return row["valor"] if row else CONFIG_PADRAO.get(chave)
+
+
+@app.route("/api/config")
+@login_requerido()
+def ler_config():
+    return jsonify({k: config(k) for k in CONFIG_PADRAO})
+
+
+@app.route("/api/config", methods=["POST"])
+@login_requerido()
+def gravar_config():
+    d = request.json or {}
+    for k in CONFIG_PADRAO:
+        if k in d:
+            db.q("INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)", k, str(d[k]))
+    return jsonify({k: config(k) for k in CONFIG_PADRAO})
+
+
 # ---------------------------------------------------------------- tipos de ato
 @app.route("/api/tipos")
 @login_requerido()
@@ -748,6 +773,17 @@ def criar_tipo():
 
 
 # ---------------------------------------------------------------- intimações (Diário Nacional)
+def _sugestao(item):
+    sug = intim.sugerir(item["texto"], item.get("tipo_documento"), item.get("area"))
+    t = db.one("SELECT id, dias FROM tipos_ato WHERE nome = ?", sug["tipo"])
+    sug["tipo_id"] = (t or {}).get("id")
+    sug["dias"] = sug["dias_texto"] if sug["dias_texto"] is not None else (t or {}).get("dias")
+    if not sug.get("endereco") and item.get("orgao"):
+        o = db.one("SELECT endereco FROM orgaos WHERE nome = ?", item["orgao"])
+        sug["endereco"] = (o or {}).get("endereco")
+    return sug
+
+
 def _salvar_intimacoes_djen(itens):
     tipos = {t["nome"]: t for t in db.q("SELECT * FROM tipos_ato")}
     existentes = set()
@@ -758,6 +794,8 @@ def _salvar_intimacoes_djen(itens):
             proc = db.one("SELECT id, area, polo FROM processos WHERE numero = ?", numero) if numero else None
             f = intim.formatar(raw, area=(proc or {}).get("area"), polo=(proc or {}).get("polo"))
         except Exception:
+            continue
+        if (f.get("disponibilizacao") or "") < (config("captura_desde") or ""):
             continue
         if f["id"] in existentes or db.one("SELECT id FROM intimacoes WHERE id = ?", f["id"]):
             existentes.add(f["id"])
@@ -790,8 +828,9 @@ def receber_intimacoes_djen():
 @login_requerido()
 def listar_intimacoes():
     status = request.args.get("status", "pendente")
-    rows = db.q("SELECT id, dados, status, prazo_id FROM intimacoes WHERE status = ? ORDER BY disponibilizacao DESC, criado_em DESC",
-                status) if status != "todas" else db.q("SELECT id, dados, status, prazo_id FROM intimacoes "
+    desde = config("captura_desde")
+    rows = db.q("SELECT id, dados, status, prazo_id FROM intimacoes WHERE status = ? AND disponibilizacao >= ? "
+                "ORDER BY disponibilizacao DESC, criado_em DESC", status, desde) if status != "todas" else db.q("SELECT id, dados, status, prazo_id FROM intimacoes "
                                                         "WHERE status != 'apagada' ORDER BY disponibilizacao DESC, criado_em DESC LIMIT 300")
     procs = {p["numero"]: p for p in db.q("SELECT p.id, p.numero, p.polo, c.nome AS cliente FROM processos p "
                                           "LEFT JOIN clientes c ON c.id = p.cliente_id")}
@@ -804,6 +843,8 @@ def listar_intimacoes():
         item["id"] = row["id"]
         item["status"] = row["status"]
         item["prazo_id"] = row["prazo_id"]
+        if row["status"] == "pendente" and item.get("sugestao") and item.get("texto"):
+            item["sugestao"] = _sugestao(item)  # regras sempre atualizadas
         p = procs.get(re.sub(r"\D", "", str(item.get("processo") or "")))
         item["processo_id"] = (p or {}).get("id")
         item["cliente"] = (p or {}).get("cliente")

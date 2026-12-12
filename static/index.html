@@ -94,7 +94,8 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
   <section id="s-intimacoes" style="display:none">
     <div class="bar"><h2>Intimações</h2><span class="mut" id="int-st"></span>
       <select id="int-filtro" style="width:auto" onchange="carregarIntimacoes()"><option value="pendente">A tratar</option><option value="confirmada">Confirmadas</option><option value="descartada">Descartadas</option><option value="todas">Todas</option></select>
-      <button class="btn sec" onclick="buscarDiario(30,true)">Buscar no Diário agora</button></div>
+      <span class="mut">captura desde <input type="date" id="cap-desde" style="width:auto;padding:3px 6px" onchange="mudarCorte()"></span>
+      <button class="btn sec" onclick="buscarDiario(true)">Buscar no Diário agora</button></div>
     <div id="l-int"></div>
   </section>
 </main>
@@ -189,9 +190,9 @@ async function iniciar(){
   $('login').style.display='none';$('app').style.display='block';
   await carregarTipos();
   await Promise.all([carregarProcessos(),carregarPrazos(),carregarIntimacoes()]);
-  setTimeout(()=>buscarDiario(30,false),1500);
+  setTimeout(()=>buscarDiario(false),1500);
   setTimeout(atualizarDiarioSozinho,6000);
-  setInterval(()=>buscarDiario(5,false),30*60e3);
+  setInterval(()=>buscarDiario(false),30*60e3);
 }
 function aba(a){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.aba===a));
@@ -536,8 +537,12 @@ function prazoDeInt(id){}
 /* ---------- captura no Diário Nacional pela OAB ---------- */
 const OAB={numero:'70659',uf:'RS'};
 const isoDia=d=>new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
-async function buscarDiario(dias,avisar){
-  const fim=new Date(),ini=new Date(Date.now()-dias*864e5);const itens=[];
+let corte='2026-12-10';
+async function lerCorte(){try{corte=(await api('/api/config')).captura_desde;if($('cap-desde'))$('cap-desde').value=corte}catch(e){}}
+async function mudarCorte(){const v=$('cap-desde').value;if(!v)return;await api('/api/config',{method:'POST',body:{captura_desde:v}});corte=v;toast('Captura a partir de '+br(v));await buscarDiario(true);carregarIntimacoes()}
+async function buscarDiario(avisar){
+  await lerCorte();
+  const fim=new Date(),ini=new Date(Math.max(new Date(corte+'T00:00:00').getTime(),Date.now()-60*864e5));const itens=[];
   if($('int-st'))$('int-st').textContent='⏳ consultando o Diário…';
   try{
     for(let pag=1;pag<=20;pag++){

@@ -160,6 +160,7 @@ SCHEMA = [
         audiencia INTEGER DEFAULT 0,          -- 1 = evento com data/hora/local (audiência, perícia)
         ativo INTEGER DEFAULT 1,
         criado_em TEXT)""",
+    """CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT)""",
     """CREATE TABLE IF NOT EXISTS orgaos (
         nome TEXT PRIMARY KEY,
         endereco TEXT,
