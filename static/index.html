@@ -514,9 +514,8 @@ function cartaoInt(i){
    <div class="bar" style="margin:0"><h2 class="mono" style="font-size:14px">${esc(i.numero_formatado||fmtNum(i.processo)||'Sem número')}</h2>
      <span class="tag ${i.area==='trabalhista'?'trab':'civ'}">${esc(i.tribunal||'')}</span>
      ${i.processo_id?`<a href="#" onclick="verProcesso(${i.processo_id});return false">abrir ficha</a>`:'<span class="mut">processo não cadastrado (cadastro automático ao confirmar)</span>'}</div>
-   <table style="margin:8px 0;font-size:13px"><tr><th>Órgão</th><td>${esc(i.orgao||'—')}</td><th>Documento</th><td>${esc(i.tipo_documento||'—')}</td></tr>
-     <tr><th>Classe</th><td>${esc(i.classe||'—')}</td><th>Disponibilização / publicação</th><td>${br(i.disponibilizacao)} / <b>${br(i.publicacao)}</b></td></tr>
-     <tr><th>Partes e advogados</th><td colspan="3">${typeof i.partes==='string'?esc(i.partes):(i.partes||[]).map(p=>`<div style="margin:2px 0"><b>${esc(p.papel)}:</b> ${esc(p.nome)}${(p.advogados||[]).length?`<div class="mut" style="margin-left:14px">Adv.: ${p.advogados.map(a=>/70659/.test(a)?`<b style="color:var(--azul2)">${esc(a)}</b>`:esc(a)).join('; ')}</div>`:'<div class="mut" style="margin-left:14px">Adv.: não informado na publicação</div>'}</div>`).join('')||'—'}${i.cliente?` <span class="tag">cliente: ${esc(i.cliente)}</span>`:''}</td></tr></table>
+   <div class="mut" style="font-size:12.5px;margin-top:2px">${esc(i.orgao||'')}${i.tipo_documento?' · '+esc(i.tipo_documento):''}</div>
+   <table style="margin:6px 0;font-size:13px"><tr><th style="width:150px">Partes e advogados</th><td colspan="3">${typeof i.partes==='string'?esc(i.partes):(i.partes||[]).map(p=>`<div style="margin:2px 0"><b>${esc(p.papel)}:</b> ${esc(p.nome)}${(p.advogados||[]).length?`<div class="mut" style="margin-left:14px">Adv.: ${p.advogados.map(a=>/70659/.test(a)?`<b style="color:var(--azul2)">${esc(a)}</b>`:esc(a)).join('; ')}</div>`:'<div class="mut" style="margin-left:14px">Adv.: não informado na publicação</div>'}</div>`).join('')||'—'}${i.cliente?` <span class="tag">cliente: ${esc(i.cliente)}</span>`:''}</td></tr></table>
    <details${pend?' open':''}><summary style="cursor:pointer;color:var(--azul2)">Texto da intimação</summary><pre style="font-size:13.5px;line-height:1.55;max-height:340px">${esc(i.texto||'')}</pre>${i.link?`<a href="${esc(i.link)}" target="_blank" rel="noopener">Abrir o documento no tribunal</a>`:''}</details>
    ${pend?`<div class="prev trat" style="background:#f3f7fd">
      <div><b>Tratamento sugerido:</b> ${esc(s.tipo||'—')} <span class="mut">(${esc(s.motivo||'')} · ${CONF[s.confianca]||''})</span></div>
@@ -525,8 +524,10 @@ function cartaoInt(i){
          <input id="i-tipo-${k}" list="dl-tipos" value="${esc(tipo?tipo.nome:'')}" oninput="intTipo('${k}')" autocomplete="off"><div id="i-tipo-${k}-erro" class="vencido" style="font-size:12px"></div></div>
        <div class="int-prz-${k}" style="flex:0 0 58px${tipo&&tipo.audiencia?';display:none':''}"><label>Dias</label><input id="i-dias-${k}" type="number" min="0" value="${s.dias??''}" oninput="intPrev('${k}')"></div>
        <input type="hidden" id="i-pub-${k}" value="${esc(i.publicacao||'')}">
-       <div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Vencimento pelos critérios do escritório: conta da publicação, só dias úteis, sem sábado, domingo e recesso">Data do prazo</label><input id="i-venc-${k}" readonly tabindex="-1" style="background:#fff;font-weight:600"></div>
-       <div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Prazo fatal menos 1 dia: é a data que vai para a agenda">Prazo interno</label><input id="i-int-${k}" readonly tabindex="-1" style="background:#fff;font-weight:600;color:var(--azul2)"></div>
+       <div class="int-prz-${k}" style="flex:0 0 122px${tipo&&tipo.audiencia?';display:none':''}"><label>Disponibilização</label><input value="${br(i.disponibilizacao)}" readonly tabindex="-1" style="background:#fff"></div>
+       <div class="int-prz-${k}" style="flex:0 0 122px${tipo&&tipo.audiencia?';display:none':''}"><label>Publicação</label><input value="${br(i.publicacao)}" readonly tabindex="-1" style="background:#fff"></div>
+       <div class="int-prz-${k}" style="flex:0 0 122px${tipo&&tipo.audiencia?';display:none':''}"><label title="Prazo fatal menos 1 dia: é a data que vai para a agenda">Prazo interno</label><input id="i-int-${k}" readonly tabindex="-1" style="background:#fff;font-weight:600;color:var(--azul2)"></div>
+       <div class="int-prz-${k}" style="flex:0 0 122px${tipo&&tipo.audiencia?';display:none':''}"><label title="Vencimento pelos critérios do escritório: só dias úteis, sem sábado, domingo e recesso (20/12 a 20/01)">Prazo fatal</label><input id="i-venc-${k}" readonly tabindex="-1" style="background:#fff;font-weight:600"></div>
        ${i.area==='civel'?`<div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Ciência no portal (Tema 1.180)">Ciência portal</label><input id="i-portal-${k}" type="date" oninput="intPrev('${k}')"></div>`:''}
        <div class="int-aud-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?'':';display:none'}"><label>Data</label><input id="i-ev-${k}" type="date" value="${esc(aud.data||'')}"></div>
        <div class="int-aud-${k}" style="flex:0 0 92px${tipo&&tipo.audiencia?'':';display:none'}"><label>Hora</label><input id="i-hora-${k}" type="time" value="${esc(aud.hora||'')}"></div>
@@ -558,7 +559,7 @@ function intPrev(k){clearTimeout(_ip[k]);_ip[k]=setTimeout(async()=>{
   if($('i-dias-'+k).value==='')return por('','');
   if(Number($('i-dias-'+k).value)===0)return por('—','—','Sem prazo (só ciência).');
   try{const r=await api('/api/prazos/calcular',{method:'POST',body:{tipo_id:t.id,dias:$('i-dias-'+k).value,data_publicacao:$('i-pub-'+k).value,data_portal:($('i-portal-'+k)||{}).value||null}});
-    por(br(r.vencimento),br(r.prazo_interno),`Publicação ${br($('i-pub-'+k).value)}${r.vencimento_portal?` · pelo portal vence <b>${br(r.vencimento_portal)}</b>`:''}`)}catch(e){por('','',esc(e.message))}},200)}
+    por(br(r.vencimento),br(r.prazo_interno),r.vencimento_portal?`Pelo portal vence <b>${br(r.vencimento_portal)}</b>`:'')}catch(e){por('','',esc(e.message))}},200)}
 async function confirmarInt(k){
   const t=tipoPorNome($('i-tipo-'+k).value);
   if(!t){$('i-tipo-'+k+'-erro').textContent='Escolha um tipo da lista (ou cadastre um novo).';return}
