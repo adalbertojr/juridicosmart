@@ -159,6 +159,25 @@ def sugerir(texto, tipo_documento, area, polo=None):
         out = r("Sessão de julgamento (pauta)", "processo incluído em pauta: ver se cabe sustentação oral/memoriais", "alta")
         out["audiencia"] = sessao if dia else None
         return out
+    # ordem dirigida só à parte contrária: para nós é ciência
+    ao_ativo = re.search(r"intime-se (?:a parte (?:credora|exequente|autora)|o (?:credor|exequente|autor)\b)", s)
+    ao_passivo = re.search(r"intime-se (?:a parte (?:devedora|executada|re|requerida)\b|o (?:devedor|executado|reu|requerido)\b)", s)
+    if (polo == "reu" and ao_ativo and not ao_passivo) or (polo == "autor" and ao_passivo and not ao_ativo):
+        return r("Ciência (sem prazo)", "a ordem é dirigida à parte contrária", "media")
+    # eproc: "Ato ordinatório ... O ato refere-se ao seguinte evento: Evento 188 - 04/12/2026 - APELAÇÃO"
+    ev = re.search(r"refere-se aos? seguintes? eventos?:\s*(.{0,300})", s)
+    if ev:
+        e = ev.group(1)
+        if re.search(r"\bapelacao\b", e):
+            return r("Contrarrazões de Apelação", "a outra parte apelou (evento do eproc): prazo de contrarrazões", "alta")
+        if re.search(r"recurso (?:especial|extraordinario)", e):
+            return r("Contrarrazões a Recurso Especial/Extraordinário", "recurso da outra parte (evento do eproc)", "media")
+        if re.search(r"embargos de declarac", e):
+            return r("Contrarrazões a embargos de declaração", "embargos de declaração (evento do eproc)", "media")
+        if re.search(r"conhecido o recurso|nao[- ]provido|provido|julgamento", e):
+            return r("Recurso Especial", "acórdão de 2º grau: avaliar embargos de declaração (5 dias) ou REsp/RE (15 dias)", "media")
+        if re.search(r"deposito|recolhimento|juntada|ato cumprido|expedi", e):
+            return r("Ciência (sem prazo)", "ato de mero andamento (evento do eproc)", "media")
     if ("acordao" in doc or re.search(r"^\s*acordao\b", s)) and trib_sup:
         return r("Ciência (sem prazo)", "acórdão de tribunal superior: avaliar embargos ou recurso extraordinário", "baixa")
     if re.search(r"julgo extint[ao]|declaro extint[ao]|extingo (?:o|a) (?:processo|execucao|cumprimento)", s) and \
@@ -195,7 +214,7 @@ def sugerir(texto, tipo_documento, area, polo=None):
         return r("Impugnação aos cálculos / sentença de liquidação", "liquidação: prazo para impugnar")
     if re.search(r"calculos|conta de liquidacao|planilha de calculo", s):
         return r("Manifestação sobre cálculos" if trab else "Manifestação", "o texto trata de cálculos")
-    if re.search(r"art\.? 523|pagar o debito|efetue o pagamento|cumprimento (?:voluntario|de sentenca)", s) and not trab:
+    if re.search(r"art\.? 523|pagar o debito|efetue o pagamento|cumprimento voluntario", s) and not trab:
         return r("Pagamento / cumprimento voluntário", "intimação para pagamento (CPC 523)")
     if re.search(r"impugnacao ao cumprimento|art\.? 525", s):
         return r("Impugnação ao cumprimento de sentença", "prazo para impugnar o cumprimento")
@@ -239,12 +258,23 @@ def chave(item):
     return "djen-" + hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
 
 
+def nosso_polo(partes):
+    """'autor' ou 'reu', pelo lado em que o escritório aparece como advogado."""
+    for p in partes or []:
+        if isinstance(p, dict) and any(djen.MEU_OAB in re.sub(r"\D", "", a) for a in p.get("advogados") or []):
+            lado = djen._polo(str(p.get("papel", "")).upper())
+            if lado:
+                return "autor" if lado == "ativo" else "reu"
+    return None
+
+
 def formatar(item, area=None, polo=None):
     numero = re.sub(r"\D", "", item.get("numero_processo") or "")
     trib = item.get("siglaTribunal") or ""
     area = area or ("trabalhista" if trib.startswith("TRT") or trib == "TST" else "civel")
     corpo = _texto_corpo(item.get("texto"))
     partes = djen.partes_com_advogados(item.get("texto"), [item])
+    polo = polo or nosso_polo(partes)
     intimados = [d.get("nome") for d in item.get("destinatarios") or [] if d.get("nome")]
     disp = item.get("data_disponibilizacao")
     sug = sugerir(corpo, item.get("tipoDocumento"), area, polo)

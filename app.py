@@ -774,7 +774,9 @@ def criar_tipo():
 
 # ---------------------------------------------------------------- intimações (Diário Nacional)
 def _sugestao(item):
-    sug = intim.sugerir(item["texto"], item.get("tipo_documento"), item.get("area"))
+    proc = db.one("SELECT polo FROM processos WHERE numero = ?", re.sub(r"\D", "", str(item.get("processo") or "")))
+    polo = (proc or {}).get("polo") or intim.nosso_polo(item.get("partes") if isinstance(item.get("partes"), list) else [])
+    sug = intim.sugerir(item["texto"], item.get("tipo_documento"), item.get("area"), polo)
     t = db.one("SELECT id, dias FROM tipos_ato WHERE nome = ?", sug["tipo"])
     sug["tipo_id"] = (t or {}).get("id")
     sug["dias"] = sug["dias_texto"] if sug["dias_texto"] is not None else (t or {}).get("dias")
