@@ -735,7 +735,7 @@ def notas_prazo(zid):
     """Entendimento, providências e link da minuta (preenchidos por você ou pelo Claude)."""
     d = request.json or {}
     sets, args = [], []
-    for c in ("resumo", "providencias", "peticao_url"):
+    for c in ("resumo", "providencias", "peticao_url", "orientacao"):
         if c in d:
             sets.append(f"{c} = ?"); args.append((d[c] or "").strip() or None)
     if not sets:
