@@ -322,7 +322,7 @@ def _atualizar_datajud(pid, n):
 
 def _gravar_djen(pid, f):
     p = db.one("SELECT * FROM processos WHERE id = ?", pid)
-    sets = {c: f.get(c) for c in CAMPOS_DJEN}
+    sets = {c: f.get(c) for c in CAMPOS_DJEN if f.get(c)}  # o Diário só acrescenta; nunca apaga o que o robô trouxe
     sets["djen_atualizado_em"] = agora()
     for c in ("orgao", "classe", "tribunal"):  # DJEN só completa o que o DataJud não trouxe
         if not p.get(c) and f.get(c):
