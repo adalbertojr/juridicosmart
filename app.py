@@ -656,6 +656,9 @@ def _validar_prazo(d):
 
 def _inserir_prazo(d):
     dias, contagem, r = _validar_prazo(d)
+    for campo, chave in (("vencimento_manual", "vencimento"), ("interno_manual", "prazo_interno")):
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(d.get(campo) or "")):
+            r[chave] = d[campo]  # data ajustada à mão na tela
     t = _tipo(d.get("tipo_id"))
     db.q("""INSERT INTO prazos (processo_id, descricao, dias, contagem, data_publicacao, vencimento, data_portal,
               vencimento_portal, prazo_interno, intimacao_id, observacoes, tipo_id, instancia, hora, endereco,

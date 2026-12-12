@@ -522,14 +522,13 @@ function cartaoInt(i){
      <div class="linha">
        <div style="flex:0 0 210px"><label>Tipo de ato <a href="#" onclick="novoTipo('i-tipo-${k}');return false" style="float:right">+ novo tipo</a></label>
          <input id="i-tipo-${k}" list="dl-tipos" value="${esc(tipo?tipo.nome:'')}" oninput="intTipo('${k}')" autocomplete="off"><div id="i-tipo-${k}-erro" class="vencido" style="font-size:12px"></div></div>
-       <div class="int-prz-${k}" style="flex:0 0 58px${tipo&&tipo.audiencia?';display:none':''}"><label>Dias</label><input id="i-dias-${k}" type="number" min="0" value="${s.dias??''}" oninput="intPrev('${k}')"></div>
-       <input type="hidden" id="i-pub-${k}" value="${esc(i.publicacao||'')}">
-       <div class="int-prz-${k}" style="flex:0 0 122px${tipo&&tipo.audiencia?';display:none':''}"><label>Disponibilização</label><input value="${br(i.disponibilizacao)}" readonly tabindex="-1" style="background:#fff"></div>
-       <div class="int-prz-${k}" style="flex:0 0 122px${tipo&&tipo.audiencia?';display:none':''}"><label>Publicação</label><input value="${br(i.publicacao)}" readonly tabindex="-1" style="background:#fff"></div>
-       <div class="int-prz-${k}" style="flex:0 0 122px${tipo&&tipo.audiencia?';display:none':''}"><label title="Prazo fatal menos 1 dia: é a data que vai para a agenda">Prazo interno</label><input id="i-int-${k}" readonly tabindex="-1" style="background:#fff;font-weight:600;color:var(--azul2)"></div>
-       <div class="int-prz-${k}" style="flex:0 0 122px${tipo&&tipo.audiencia?';display:none':''}"><label title="Vencimento pelos critérios do escritório: só dias úteis, sem sábado, domingo e recesso (20/12 a 20/01)">Prazo fatal</label><input id="i-venc-${k}" readonly tabindex="-1" style="background:#fff;font-weight:600"></div>
-       ${i.area==='civel'?`<div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Ciência no portal (Tema 1.180)">Ciência portal</label><input id="i-portal-${k}" type="date" oninput="intPrev('${k}')"></div>`:''}
-       <div class="int-aud-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?'':';display:none'}"><label>Data</label><input id="i-ev-${k}" type="date" value="${esc(aud.data||'')}"></div>
+       <input type="hidden" id="i-dias-${k}" value="${s.dias??''}">
+       <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label>Disponibilização</label><input type="date" id="i-disp-${k}" value="${esc(i.disponibilizacao||'')}" onclick="try{this.showPicker()}catch(e){}" oninput="intDisp('${k}')"></div>
+       <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label>Publicação</label><input type="date" id="i-pub-${k}" value="${esc(i.publicacao||'')}" onclick="try{this.showPicker()}catch(e){}" oninput="intLimpa('${k}');intPrev('${k}')"></div>
+       <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label title="Prazo fatal menos 1 dia: é a data que vai para a agenda">Prazo interno</label><input type="date" id="i-int-${k}" onclick="try{this.showPicker()}catch(e){}" oninput="this.dataset.m=1" style="font-weight:600;color:var(--azul2)"></div>
+       <div class="int-prz-${k}" style="flex:0 0 130px${tipo&&tipo.audiencia?';display:none':''}"><label title="Vencimento pelos critérios do escritório: só dias úteis, sem sábado, domingo e recesso (20/12 a 20/01)">Prazo fatal</label><input type="date" id="i-venc-${k}" onclick="try{this.showPicker()}catch(e){}" oninput="intFatal('${k}')" style="font-weight:600"></div>
+       ${i.area==='civel'?`<div class="int-prz-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?';display:none':''}"><label title="Ciência no portal (Tema 1.180)">Ciência portal</label><input id="i-portal-${k}" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="intPrev('${k}')"></div>`:''}
+       <div class="int-aud-${k}" style="flex:0 0 132px${tipo&&tipo.audiencia?'':';display:none'}"><label>Data</label><input id="i-ev-${k}" type="date" onclick="try{this.showPicker()}catch(e){}" value="${esc(aud.data||'')}"></div>
        <div class="int-aud-${k}" style="flex:0 0 92px${tipo&&tipo.audiencia?'':';display:none'}"><label>Hora</label><input id="i-hora-${k}" type="time" value="${esc(aud.hora||'')}"></div>
        <div style="flex:1 1 160px"><label>Observações</label><input id="i-obs-${k}"></div>
      </div>
@@ -547,25 +546,33 @@ function intTipo(k){
   $('i-tipo-'+k+'-erro').textContent=$('i-tipo-'+k).value&&!t?'Escolha um tipo da lista (ou cadastre um novo).':'';
   document.querySelectorAll('.int-aud-'+k).forEach(e=>e.style.display=t&&t.audiencia?'':'none');
   document.querySelectorAll('.int-prz-'+k).forEach(e=>e.style.display=t&&t.audiencia?'none':'');
-  if(t&&!t.audiencia&&$('i-dias-'+k).value==='')$('i-dias-'+k).value=t.dias;
+  if(t&&!t.audiencia){$('i-dias-'+k).value=t.dias;intLimpa(k)}
   intPrev(k);
 }
 let _ip={};
+const isoD=d=>d.toISOString().slice(0,10);
+function intLimpa(k){['i-venc-','i-int-'].forEach(p=>{const e=$(p+k);if(e)delete e.dataset.m})}
+function intDisp(k){const v=$('i-disp-'+k).value;if(!v)return;const d=new Date(v+'T12:00:00Z');
+  do{d.setUTCDate(d.getUTCDate()+1)}while([0,6].includes(d.getUTCDay()));
+  $('i-pub-'+k).value=isoD(d);intLimpa(k);intPrev(k)}
+function intFatal(k){const f=$('i-venc-'+k);f.dataset.m=1;const n=$('i-int-'+k);if(!f.value||n.dataset.m)return;
+  const d=new Date(f.value+'T12:00:00Z');do{d.setUTCDate(d.getUTCDate()-1)}while([0,6].includes(d.getUTCDay()));n.value=isoD(d)}
 function intPrev(k){clearTimeout(_ip[k]);_ip[k]=setTimeout(async()=>{
   const t=tipoPorNome($('i-tipo-'+k).value);const el=$('i-prev-'+k);if(!el)return;
-  const v=$('i-venc-'+k),n=$('i-int-'+k);const por=(a,b,c)=>{if(v)v.value=a;if(n)n.value=b;el.innerHTML=c||''};
+  const v=$('i-venc-'+k),n=$('i-int-'+k);const por=(a,b,c)=>{if(v&&!v.dataset.m)v.value=a;if(n&&!n.dataset.m)n.value=b;el.innerHTML=c||''};
   if(!t||t.audiencia)return por('','');
   if(!$('i-pub-'+k).value)return por('','','Sem data de publicação.');
   if($('i-dias-'+k).value==='')return por('','');
-  if(Number($('i-dias-'+k).value)===0)return por('—','—','Sem prazo (só ciência).');
+  if(Number($('i-dias-'+k).value)===0)return por('','','Sem prazo (só ciência).');
   try{const r=await api('/api/prazos/calcular',{method:'POST',body:{tipo_id:t.id,dias:$('i-dias-'+k).value,data_publicacao:$('i-pub-'+k).value,data_portal:($('i-portal-'+k)||{}).value||null}});
-    por(br(r.vencimento),br(r.prazo_interno),r.vencimento_portal?`Pelo portal vence <b>${br(r.vencimento_portal)}</b>`:'')}catch(e){por('','',esc(e.message))}},200)}
+    por(r.vencimento,r.prazo_interno,r.vencimento_portal?`Pelo portal vence <b>${br(r.vencimento_portal)}</b>`:'')}catch(e){por('','',esc(e.message))}},200)}
 async function confirmarInt(k){
   const t=tipoPorNome($('i-tipo-'+k).value);
   if(!t){$('i-tipo-'+k+'-erro').textContent='Escolha um tipo da lista (ou cadastre um novo).';return}
   const body={tipo_id:t.id,observacoes:$('i-obs-'+k).value};
   if(t.audiencia){body.evento=$('i-ev-'+k).value;body.hora=$('i-hora-'+k).value||null;const e=$('i-end-'+k).value;if(/^https?:/.test(e))body.link_audiencia=e;else body.endereco=e;body.data_publicacao=$('i-ev-'+k).value}
-  else{body.dias=$('i-dias-'+k).value;body.data_publicacao=$('i-pub-'+k).value;body.data_portal=($('i-portal-'+k)||{}).value||null}
+  else{body.dias=$('i-dias-'+k).value;body.data_publicacao=$('i-pub-'+k).value;body.data_portal=($('i-portal-'+k)||{}).value||null;
+    const f=$('i-venc-'+k),n=$('i-int-'+k);if(f.dataset.m&&f.value)body.vencimento_manual=f.value;if((n.dataset.m||f.dataset.m)&&n.value)body.interno_manual=n.value}
   try{const r=await api(`/api/intimacoes/${encodeURIComponent(k)}/confirmar`,{method:'POST',body});
     toast(t.audiencia?'Compromisso agendado.':'Prazo cadastrado: agenda em '+br(r.prazo_interno));
     await Promise.all([carregarIntimacoes(),carregarPrazos(),carregarProcessos()]);
