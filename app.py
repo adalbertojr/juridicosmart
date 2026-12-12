@@ -447,9 +447,12 @@ def apagar_processo(pid):
 def robo_pendentes():
     """Processos cuja ficha ainda não tem valor da causa vindo do próprio sistema do tribunal."""
     if request.args.get("fila"):
-        rows = db.q("""SELECT p.id, p.numero, p.tribunal, p.sistema, p.grau,
-                         CASE WHEN i.processo_id IS NULL THEN 1 ELSE 0 END AS precisa_inicial
+        rows = db.q("""SELECT p.id, p.numero, p.tribunal, p.sistema, p.grau, p.area, p.polo, p.parte_contraria,
+                         p.polo_ativo, p.polo_passivo, c.nome AS cliente,
+                         CASE WHEN i.processo_id IS NULL THEN 1 ELSE 0 END AS precisa_inicial,
+                         CASE WHEN p.copia_tipo IS NULL THEN 1 ELSE 0 END AS precisa_copia
                        FROM processos p LEFT JOIN iniciais i ON i.processo_id = p.id
+                       LEFT JOIN clientes c ON c.id = p.cliente_id
                        WHERE p.captura_solicitada_em IS NOT NULL
                          AND (p.captura_concluida_em IS NULL OR p.captura_concluida_em < p.captura_solicitada_em)
                        ORDER BY p.captura_solicitada_em""")

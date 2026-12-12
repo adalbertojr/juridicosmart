@@ -56,7 +56,7 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .ag-det h4{font-size:11px;text-transform:uppercase;color:var(--cinza);margin:8px 0 3px;letter-spacing:.3px}
 .ag-txt{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#fff;border:1px solid var(--borda);border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.5;max-height:320px;overflow:auto}
 .ag-det input{width:100%}
-.ag-det-g{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ag-det textarea{width:100%;font:inherit;font-size:13px}
+.ag-det-g{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}.ag-det textarea{width:100%;font:inherit;font-size:13px}
 .ag-k{border-radius:4px;padding:1px 6px;margin-right:2px}
 .ag-l{background:#fff;border:1px solid var(--borda);border-radius:8px;padding:8px 10px;font-size:13px}
 .ag-l h3{font-size:13px;margin:8px 0 4px;color:var(--cinza);text-transform:uppercase;letter-spacing:.3px}.ag-l h3:first-child{margin-top:0}
@@ -548,12 +548,16 @@ function agDetalhe(z){
   return `<div class="ag-det" onclick="event.stopPropagation()">
    <h4>Intimação ${z.intimacao_disp?`<span class="mut" style="text-transform:none;font-weight:400">· disponibilizada em ${br(z.intimacao_disp)}, publicada em ${br(z.data_publicacao)}</span>`:''}</h4>
    ${z.intimacao_texto?`<div class="ag-txt">${esc(z.intimacao_texto)}</div>${z.intimacao_link?`<a href="${esc(z.intimacao_link)}" target="_blank" rel="noopener">Abrir no tribunal</a>`:''}`:'<div class="mut">Prazo lançado sem intimação vinculada.</div>'}
-   <h4>Cópia do processo</h4>${agCopia(z)}
-   <h4>Entendimento e sugestão</h4><textarea id="ag-res-${z.id}" rows="3" placeholder="O que a intimação pede e como sugiro agir">${esc(z.resumo||'')}</textarea>
-   <h4>Petição / minuta</h4>${z.peticao_url?`<a href="${esc(z.peticao_url)}" target="_blank" rel="noopener">📄 Abrir a minuta</a>`:'<span class="mut">Ainda não feita.</span>'}
-   <input id="ag-pet-${z.id}" value="${esc(z.peticao_url||'')}" placeholder="Link da minuta (Docs, Drive…)" style="margin-top:4px">
-   <h4>O que foi feito</h4><textarea id="ag-prov-${z.id}" rows="2" placeholder="Providências tomadas, protocolos, contatos com o cliente">${esc(z.providencias||'')}</textarea>
-   <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">${z.processo_id?`<a href="#" onclick="verProcesso(${z.processo_id});return false">abrir ficha do processo</a>`:'<span></span>'}<button class="btn peq" onclick="agSalvarNotas(${z.id})">Salvar anotações</button></div>
+   <div class="ag-det-g">
+    <div><h4>Entendimento e sugestão</h4><textarea id="ag-res-${z.id}" rows="3" placeholder="O que a intimação pede e como sugiro agir">${esc(z.resumo||'')}</textarea></div>
+    <div><h4>Petição / minuta</h4>${z.peticao_url?`<a href="${esc(z.peticao_url)}" target="_blank" rel="noopener">📄 Abrir a minuta</a>`:'<span class="mut">Ainda não feita.</span>'}
+      <input id="ag-pet-${z.id}" value="${esc(z.peticao_url||'')}" placeholder="Link da minuta (Docs, Drive…)" style="margin-top:4px"></div>
+   </div>
+   <div class="ag-det-g">
+    <div><h4>O que foi feito</h4><textarea id="ag-prov-${z.id}" rows="2" placeholder="Providências tomadas, protocolos, contatos com o cliente">${esc(z.providencias||'')}</textarea></div>
+    <div><h4>Cópia do processo e ficha</h4>${agCopia(z)}<div style="margin-top:4px">${z.processo_id?`<a href="#" onclick="verProcesso(${z.processo_id});return false">📋 Abrir a ficha do processo</a>`:'<span class="mut">Sem ficha (prazo sem processo).</span>'}</div></div>
+   </div>
+   <div style="text-align:right;margin-top:6px"><button class="btn peq" onclick="agSalvarNotas(${z.id})">Salvar anotações</button></div>
   </div>`}
 async function agSalvarNotas(id){try{await api('/api/prazos/'+id+'/notas',{method:'PATCH',body:{resumo:$('ag-res-'+id).value,providencias:$('ag-prov-'+id).value,peticao_url:$('ag-pet-'+id).value}});toast('Anotações salvas.');carregarAgenda()}catch(e){if(e.message!=='login')toast(e.message)}}
 function desenharLista(ev,hoje){

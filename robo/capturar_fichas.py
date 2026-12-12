@@ -11,6 +11,7 @@ Na primeira vez o robô pede autorização ao site (pareamento, sem senha): bast
 em https://juridicosmart.onrender.com/parear estando logado.
 """
 import re
+from pathlib import Path
 import sys
 
 import keyring
@@ -165,23 +166,73 @@ def _html_texto(h):
 
 
 _COPIAS = {}
-PASTAS_COPIA = [Path(r"G:\Drives compartilhados\Operacional\RoboJuridico\Processos"), config.BASE / "processos"]
+_DESTINO = {}  # número -> dados do processo (cliente, parte contrária, área) vindos da fila
+CLIENTES = Path(r"G:\Drives compartilhados\Operacional\Clientes")
+RESERVA = [Path(r"G:\Drives compartilhados\Operacional\RoboJuridico\Processos"), config.BASE / "processos"]
+_SOCIET = r"\b(LTDA|ME|EPP|EIRELI|S\.?\s?A|SA|S/A|CIA|COMERCIO|INDUSTRIA|E|DE|DA|DO|DOS|DAS)\b"
+
+
+def _norm(t):
+    import unicodedata
+    t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().upper()
+    t = re.sub(r"[^A-Z0-9 ]", " ", t)
+    return re.sub(r"\s+", " ", re.sub(_SOCIET, " ", t)).strip()
+
+
+def _parecido(a, b):
+    """Mesma pessoa/empresa: as duas primeiras palavras significativas coincidem."""
+    pa, pb = _norm(a).split(), _norm(b).split()
+    if not pa or not pb:
+        return False
+    n = min(2, len(pa), len(pb))
+    return pa[:n] == pb[:n]
+
+
+def _sub(pasta, nome):
+    try:
+        return next((x for x in pasta.iterdir() if x.is_dir() and _parecido(x.name, nome)), None)
+    except OSError:
+        return None
+
+
+def _contraria(info):
+    if info.get("parte_contraria"):
+        return info["parte_contraria"]
+    lado = info.get("polo_passivo") if info.get("polo") == "autor" else info.get("polo_ativo") if info.get("polo") == "reu" else None
+    return re.sub(r"\s*\([^)]*\)", "", (lado or "").split(";")[0]).strip() or None
+
+
+def pasta_do_processo(numero):
+    """Clientes/<CLIENTE>/<Trabalhista|Cível>/<parte adversa>/ — cria a da parte adversa se faltar."""
+    info = _DESTINO.get(numero) or {}
+    cli = _sub(CLIENTES, info.get("cliente") or "") if CLIENTES.exists() and info.get("cliente") else None
+    adv = _contraria(info)
+    if cli and adv:
+        area_nome = "Trabalhista" if (info.get("area") == "trabalhista" or numero[13] == "5") else "Cível"
+        area = next((x for x in cli.iterdir() if x.is_dir() and _norm(x.name) == _norm(area_nome)), None) or (cli / area_nome)
+        destino = _sub(area, adv) if area.exists() else None
+        if not destino:
+            destino = area / re.sub(r'[<>:"/\\|?*]', "", adv).strip()[:80]
+        return destino
+    for base in RESERVA:  # sem cliente identificado: pasta provisória por número
+        if base.parent.exists():
+            return base / fmt_cnj(numero)
+    return None
 
 
 def salvar_copia(numero, dados, tipo):
-    """Guarda o PDF baixado no Drive compartilhado (pasta Processos/<número>) e avisa o site."""
+    """Guarda o PDF na pasta do cliente, dentro da pasta da parte adversa."""
     nome = f"{fmt_cnj(numero)} - {'copia integral' if tipo == 'integral' else 'peticao inicial'}.pdf"
-    for base in PASTAS_COPIA:
-        try:
-            if not base.parent.exists():
-                continue
-            pasta = base / fmt_cnj(numero)
-            pasta.mkdir(parents=True, exist_ok=True)
-            (pasta / nome).write_bytes(dados)
-            return str(pasta / nome)
-        except OSError:
-            continue
-    return None
+    pasta = pasta_do_processo(numero)
+    if not pasta:
+        return None
+    try:
+        pasta.mkdir(parents=True, exist_ok=True)
+        (pasta / nome).write_bytes(dados)
+        return str(pasta / nome)
+    except OSError as e:
+        log(f"  {fmt_cnj(numero)}: não consegui gravar a cópia ({e})")
+        return None
 
 
 def inicial_eproc(page, numero=None):
@@ -293,16 +344,19 @@ def processar(pend, tok):
     pje = [p["numero"] for p in pend if p["numero"][13:16] == "504"]
     outros = [p["numero"] for p in pend if p["numero"] not in eproc1 + eproc2 + pje]
     precisa = {p["numero"] for p in pend if p.get("precisa_inicial")}
+    precisa_copia = {p["numero"] for p in pend if p.get("precisa_copia")}
+    _DESTINO.update({p["numero"]: p for p in pend})
     ok, falhas = 0, []
 
     def mandar_inicial(n, func):
-        if n not in precisa:
+        if n not in precisa and n not in precisa_copia:
             return
         try:
             texto = func()
-            r = requests.post(f"{SERVIDOR}/api/robo/inicial", headers=_hdr(tok), timeout=180,
-                              json={"numero": n, "texto": texto[:400000], "fonte": "eproc TJRS" if n[13] == "8" else "PJe TRT4"})
-            log(f"  {fmt_cnj(n)}: inicial -> {r.status_code} {r.text[:120]}")
+            if n in precisa:
+                r = requests.post(f"{SERVIDOR}/api/robo/inicial", headers=_hdr(tok), timeout=180,
+                                  json={"numero": n, "texto": texto[:400000], "fonte": "eproc TJRS" if n[13] == "8" else "PJe TRT4"})
+                log(f"  {fmt_cnj(n)}: inicial -> {r.status_code} {r.text[:120]}")
             arq, tipo = _COPIAS.pop(n, (None, None))
             if arq:
                 requests.post(f"{SERVIDOR}/api/robo/copia", headers=_hdr(tok), timeout=60,
