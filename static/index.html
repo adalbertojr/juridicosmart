@@ -32,6 +32,7 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 .acoes{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 .prev{background:var(--claro);border-radius:6px;padding:10px 12px;margin-top:12px;font-size:13px;line-height:1.6}
 .trat{padding:8px 12px;margin-top:8px;line-height:1.45}.trat .linha{display:flex;flex-wrap:wrap;gap:0 10px}.trat label{margin:6px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#z-datas input{min-width:0;width:100%;padding-left:6px;padding-right:4px}
 .trat input,.trat select{padding-top:5px;padding-bottom:5px}.trat .rodape{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .ficha{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 16px;background:var(--claro);border-radius:8px;padding:12px 14px;margin:10px 0}
 .ficha div b{display:block;font-size:11px;color:var(--cinza);font-weight:600;text-transform:uppercase}
@@ -139,24 +140,26 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 
 <!-- novo prazo -->
 <div class="fundo" id="m-prazo"><div class="caixa">
-  <h3>Novo prazo</h3><div class="mut">Conte sempre pela data de publicação do TecnoJuris. Só sábado e domingo deixam de contar.</div>
+  <h3>Novo prazo</h3><div class="mut">Conta pela publicação no Diário, só em dias úteis (sem sábado, domingo e o recesso de 20/12 a 20/01). Clique nas datas para ajustar no calendário.</div>
   <label>Processo</label><select id="z-proc" onchange="mostrarPortal()"></select>
-  <div class="grid">
-    <div><label>Tipo de ato <a href="#" onclick="novoTipo('z-tipo');return false" style="float:right">+ novo tipo</a></label>
-      <input id="z-tipo" list="dl-tipos" placeholder="Digite e escolha da lista" oninput="tipoEscolhido('z')" autocomplete="off"><div id="z-tipo-erro" class="vencido" style="font-size:12px"></div></div>
-    <div class="grid" style="grid-template-columns:1fr 1fr"><div><label>Dias</label><input id="z-dias" type="number" min="1" value="15" oninput="previa()"></div>
-      <div><label>Contagem</label><select id="z-cont" onchange="previa()"><option value="uteis">Úteis</option><option value="corridos">Corridos</option></select></div></div>
-    <div><label>Publicação no Diário (TecnoJuris)</label><input id="z-pub" type="date" onchange="previa()"></div>
-    <div id="z-portal-box"><label>Ciência no portal (cível, Tema 1.180)</label><input id="z-portal" type="date" onchange="previa()"></div>
+  <label>Tipo de ato <a href="#" onclick="novoTipo('z-tipo');return false" style="float:right">+ novo tipo</a></label>
+  <input id="z-tipo" list="dl-tipos" placeholder="Digite e escolha da lista" oninput="tipoEscolhido('z')" autocomplete="off"><div id="z-tipo-erro" class="vencido" style="font-size:12px"></div>
+  <input type="hidden" id="z-dias"><input type="hidden" id="z-cont" value="uteis">
+  <div class="grid" id="z-datas" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:0 8px">
+    <div><label>Disponibilização</label><input id="z-disp" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="zDisp()"></div>
+    <div><label>Publicação</label><input id="z-pub" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="zLimpa();previa()"></div>
+    <div><label title="Prazo fatal menos 1 dia: vai para a agenda">Prazo interno</label><input id="z-interno" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="this.dataset.m=1" style="font-weight:600;color:var(--azul2)"></div>
+    <div><label>Prazo fatal</label><input id="z-venc" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="zFatal()" style="font-weight:600"></div>
   </div>
+  <div id="z-portal-box"><label>Ciência no portal (cível, Tema 1.180), se houver</label><input id="z-portal" type="date" onclick="try{this.showPicker()}catch(e){}" oninput="zLimpa();previa()" style="width:200px"></div>
   <div class="grid3" id="z-aud" style="display:none">
-    <div><label>Data</label><input id="z-ev" type="date" onchange="previa()"></div>
+    <div><label>Data</label><input id="z-ev" type="date" onclick="try{this.showPicker()}catch(e){}" onchange="previa()"></div>
     <div><label>Hora</label><input id="z-hora" type="time"></div>
     <div><label>Link (telepresencial)</label><input id="z-link"></div>
   </div>
   <div id="z-end-box" style="display:none"><label>Endereço (vai para o Google Agenda)</label><input id="z-end"></div>
   <label>Observações</label><input id="z-obs">
-  <div class="prev" id="z-prev">Preencha a data de publicação e os dias.</div>
+  <div class="mut" id="z-prev" style="margin-top:6px"></div>
   <input type="hidden" id="z-int">
   <div class="acoes"><button class="btn sec" onclick="fechar('m-prazo')">Cancelar</button><button class="btn" onclick="salvarPrazo()">Salvar prazo</button></div>
 </div></div>
@@ -450,7 +453,8 @@ function tipoEscolhido(px){
   $(px+'-tipo-erro').textContent=$(px+'-tipo').value&&!t?'Escolha um tipo da lista (ou cadastre um novo).':'';
   if(px==='z'){
     $('z-aud').style.display=t&&t.audiencia?'':'none';$('z-end-box').style.display=t&&t.audiencia?'':'none';
-    if(t&&!t.audiencia){$('z-dias').value=t.dias;$('z-cont').value=t.contagem}
+    $('z-datas').style.display=t&&t.audiencia?'none':'';
+    if(t&&!t.audiencia){$('z-dias').value=t.dias;$('z-cont').value=t.contagem||'uteis';zLimpa()}
     previa();
   }
   return t;
@@ -474,25 +478,32 @@ function tabPrazos(l,comProc){
 async function statusPrazo(id,s){await api('/api/prazos/'+id,{method:'PATCH',body:{status:s}});toast('Prazo atualizado.');carregarPrazos();carregarProcessos();if($('m-ficha').classList.contains('on')&&fichaAtual)verProcesso(fichaAtual)}
 function novoPrazo(pid,dados={}){
   $('z-proc').innerHTML='<option value="">— sem processo vinculado —</option>'+processos.map(p=>`<option value="${p.id}" data-area="${p.area}">${esc(p.numero_formatado)} — ${esc(p.cliente||'')}</option>`).join('');
-  $('z-proc').value=pid||'';$('z-tipo').value=dados.tipo||'';$('z-tipo-erro').textContent='';$('z-dias').value=dados.dias||15;$('z-cont').value='uteis';
+  $('z-proc').value=pid||'';$('z-tipo').value=dados.tipo||'';$('z-tipo-erro').textContent='';$('z-dias').value=dados.dias||'';$('z-cont').value='uteis';zLimpa();$('z-venc').value='';$('z-interno').value='';
   $('z-ev').value='';$('z-hora').value='';$('z-link').value='';$('z-end').value='';
-  $('z-pub').value=dados.data_publicacao||'';$('z-portal').value='';$('z-obs').value='';$('z-int').value=dados.intimacao_id||'';
+  $('z-pub').value=dados.data_publicacao||'';$('z-disp').value=dados.disponibilizacao||'';$('z-portal').value='';$('z-obs').value='';$('z-int').value=dados.intimacao_id||'';
   mostrarPortal();tipoEscolhido('z');previa();fechar('m-ficha');abrir('m-prazo');
 }
-function mostrarPortal(){const o=$('z-proc').selectedOptions[0];$('z-portal-box').style.visibility=(!o||!o.value||o.dataset.area==='civel')?'visible':'hidden';if(o&&o.dataset.area==='trabalhista')$('z-portal').value='';previa()}
+function zLimpa(){['z-venc','z-interno'].forEach(i=>delete $(i).dataset.m)}
+function zDisp(){const v=$('z-disp').value;if(!v)return;const d=new Date(v+'T12:00:00Z');do{d.setUTCDate(d.getUTCDate()+1)}while([0,6].includes(d.getUTCDay()));$('z-pub').value=isoD(d);zLimpa();previa()}
+function zFatal(){const f=$('z-venc');f.dataset.m=1;const n=$('z-interno');if(!f.value||n.dataset.m)return;const d=new Date(f.value+'T12:00:00Z');do{d.setUTCDate(d.getUTCDate()-1)}while([0,6].includes(d.getUTCDay()));n.value=isoD(d)}
+function mostrarPortal(){const o=$('z-proc').selectedOptions[0];$('z-portal-box').style.display=(!o||!o.value||o.dataset.area==='civel')?'':'none';if(o&&o.dataset.area==='trabalhista')$('z-portal').value='';previa()}
 let _pt;function previa(){clearTimeout(_pt);_pt=setTimeout(async()=>{
   const tz=tipoPorNome($('z-tipo').value);
   if(tz&&tz.audiencia){$('z-prev').innerHTML=$('z-ev').value?`Compromisso em <b>${br($('z-ev').value)}</b>${$('z-hora').value?' às '+$('z-hora').value:''}`:'Informe a data.';return}
-  if(!$('z-pub').value||$('z-dias').value===''){$('z-prev').textContent='Preencha a data de publicação e os dias.';return}
+  const pv=(a,b,c)=>{if(!$('z-venc').dataset.m)$('z-venc').value=a;if(!$('z-interno').dataset.m)$('z-interno').value=b;$('z-prev').innerHTML=c||''};
+  if(!tz){return pv('','','')}
+  if(!$('z-pub').value){return pv('','','Informe a disponibilização ou a publicação.')}
+  if(Number($('z-dias').value||0)===0){return pv('','','Sem prazo (só ciência).')}
   try{const r=await api('/api/prazos/calcular',{method:'POST',body:{dias:$('z-dias').value,contagem:$('z-cont').value,data_publicacao:$('z-pub').value,data_portal:$('z-portal').value||null}});
-    $('z-prev').innerHTML=`Vencimento pelo Diário: <b>${br(r.vencimento)}</b>`+(r.vencimento_portal?`<br>Vencimento pelo portal: <b>${br(r.vencimento_portal)}</b>`:'')+`<br>Prazo interno (agenda): <b>${br(r.prazo_interno)}</b>`;
+    pv(r.vencimento,r.prazo_interno,r.vencimento_portal?`Pelo portal vence <b>${br(r.vencimento_portal)}</b>`:'');
   }catch(e){$('z-prev').textContent=e.message}},250)}
 async function salvarPrazo(){
   const t=tipoPorNome($('z-tipo').value);
   if(!t){$('z-tipo-erro').textContent='Escolha um tipo da lista (ou cadastre um novo).';return}
   try{const r=await api('/api/prazos',{method:'POST',body:{processo_id:$('z-proc').value||null,tipo_id:t.id,dias:$('z-dias').value,contagem:$('z-cont').value,
     data_publicacao:$('z-pub').value||$('z-ev').value,data_portal:$('z-portal').value||null,observacoes:$('z-obs').value,intimacao_id:$('z-int').value||null,
-    evento:$('z-ev').value||null,hora:$('z-hora').value||null,endereco:$('z-end').value||null,link_audiencia:$('z-link').value||null}});
+    evento:$('z-ev').value||null,hora:$('z-hora').value||null,endereco:$('z-end').value||null,link_audiencia:$('z-link').value||null,
+    vencimento_manual:$('z-venc').dataset.m?$('z-venc').value:null,interno_manual:($('z-interno').dataset.m||$('z-venc').dataset.m)?$('z-interno').value:null}});
     fechar('m-prazo');toast('Prazo salvo: agenda em '+br(r.prazo_interno));carregarPrazos();carregarProcessos();carregarIntimacoes();}catch(e){if(e.message!=='login')toast(e.message)}
 }
 
@@ -535,7 +546,7 @@ function cartaoInt(i){
      <div class="int-aud-${k}" ${tipo&&tipo.audiencia?'':'style="display:none"'}><label>Endereço / local (vai para o Google Agenda)</label><input id="i-end-${k}" value="${esc(s.endereco||(aud.link?aud.link:''))}" placeholder="${aud.modo==='telepresencial'?'Telepresencial — cole o link':'Endereço da vara'}"></div>
      <div class="rodape">
        <div id="i-prev-${k}" class="mut" style="flex:1 1 200px"></div>
-       <button class="btn sec peq" onclick="fichaInt('${k}')">${i.processo_id?'Abrir / atualizar ficha':'Criar ficha do processo'}</button>
+       <button class="btn sec peq" onclick="fichaInt('${k}')" title="Lança o prazo deste tratamento e abre a ficha do processo">${i.processo_id?'Lançar prazo e abrir ficha':'Lançar prazo e criar ficha'}</button>
        <button class="btn sec peq" id="sil-${k}" onclick="silenciarInt('${k}')" title="Não receber mais intimações deste processo">🔕 Não receber mais deste processo</button><button class="btn sec peq" onclick="descartarInt('${k}')">Descartar</button><button class="btn peq" onclick="confirmarInt('${k}')">Confirmar</button>
      </div>
    </div>`:(i.status==='silenciada'?`<div class="mut">🔕 Processo silenciado <a href="#" onclick="reativarProc('${esc(i.processo)}');return false">voltar a receber intimações</a></div>`:`<div class="mut">${i.status==='confirmada'?'✔ Confirmada'+(i.prazo_id?' — prazo cadastrado':''):'Descartada'} <a href="#" onclick="reabrirInt('${k}');return false">reabrir</a></div>`)}
@@ -566,7 +577,7 @@ function intPrev(k){clearTimeout(_ip[k]);_ip[k]=setTimeout(async()=>{
   if(Number($('i-dias-'+k).value)===0)return por('','','Sem prazo (só ciência).');
   try{const r=await api('/api/prazos/calcular',{method:'POST',body:{tipo_id:t.id,dias:$('i-dias-'+k).value,data_publicacao:$('i-pub-'+k).value,data_portal:($('i-portal-'+k)||{}).value||null}});
     por(r.vencimento,r.prazo_interno,r.vencimento_portal?`Pelo portal vence <b>${br(r.vencimento_portal)}</b>`:'')}catch(e){por('','',esc(e.message))}},200)}
-async function confirmarInt(k){
+async function confirmarInt(k,quieto){
   const t=tipoPorNome($('i-tipo-'+k).value);
   if(!t){$('i-tipo-'+k+'-erro').textContent='Escolha um tipo da lista (ou cadastre um novo).';return}
   const body={tipo_id:t.id,observacoes:$('i-obs-'+k).value};
@@ -574,14 +585,21 @@ async function confirmarInt(k){
   else{body.dias=$('i-dias-'+k).value;body.data_publicacao=$('i-pub-'+k).value;body.data_portal=($('i-portal-'+k)||{}).value||null;
     const f=$('i-venc-'+k),n=$('i-int-'+k);if(f.dataset.m&&f.value)body.vencimento_manual=f.value;if((n.dataset.m||f.dataset.m)&&n.value)body.interno_manual=n.value}
   try{const r=await api(`/api/intimacoes/${encodeURIComponent(k)}/confirmar`,{method:'POST',body});
+    if(quieto){carregarPrazos();return r}
     toast(t.audiencia?'Compromisso agendado.':'Prazo cadastrado: agenda em '+br(r.prazo_interno));
     await Promise.all([carregarIntimacoes(),carregarPrazos(),carregarProcessos()]);
+    return r;
   }catch(e){if(e.message!=='login')toast(e.message)}
 }
 async function fichaInt(k){
-  try{const r=await api(`/api/intimacoes/${encodeURIComponent(k)}/ficha`,{method:'POST',body:{}});
-    toast('Ficha criada: buscando no Diário; o robô completa o resto.');await completarDjen(r.processo_id,r.numero);
-    await carregarProcessos();await carregarIntimacoes();verProcesso(r.processo_id);
+  try{
+    let pid,num;
+    if(tipoPorNome($('i-tipo-'+k).value)){  // já lança o prazo do tratamento junto com a ficha
+      const r=await confirmarInt(k,true);if(!r)return;
+      const it=intimacoes.find(x=>x.id===k)||{};pid=r.processo_id;num=String(it.processo||'').replace(/\D/g,'');
+    }else{const r=await api(`/api/intimacoes/${encodeURIComponent(k)}/ficha`,{method:'POST',body:{}});pid=r.processo_id;num=r.numero}
+    toast('Ficha criada e prazo lançado; o Diário e o robô completam o resto.');await completarDjen(pid,num);
+    await carregarProcessos();await carregarIntimacoes();verProcesso(pid);
   }catch(e){if(e.message!=='login')toast(e.message)}
 }
 async function descartarInt(k){await api('/api/intimacoes/'+encodeURIComponent(k)+'/status',{method:'PATCH',body:{status:'descartada'}});carregarIntimacoes()}
