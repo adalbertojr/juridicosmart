@@ -22,6 +22,7 @@ from flask import Flask, jsonify, request, send_from_directory, session
 import datajud
 import db
 import djen
+import pedidos as ped
 import prazos as calc
 
 app = Flask(__name__, static_folder="static")
@@ -423,6 +424,8 @@ def atualizar_processo(pid):
 @login_requerido()
 def apagar_processo(pid):
     db.batch([("DELETE FROM movimentos WHERE processo_id = ?", [pid]),
+              ("DELETE FROM pedidos WHERE processo_id = ?", [pid]),
+              ("DELETE FROM iniciais WHERE processo_id = ?", [pid]),
               ("DELETE FROM publicacoes WHERE processo_id = ?", [pid]),
               ("DELETE FROM prazos WHERE processo_id = ?", [pid]),
               ("DELETE FROM processos WHERE id = ?", [pid])])
@@ -435,7 +438,9 @@ def apagar_processo(pid):
 def robo_pendentes():
     """Processos cuja ficha ainda não tem valor da causa vindo do próprio sistema do tribunal."""
     if request.args.get("fila"):
-        rows = db.q("""SELECT p.id, p.numero, p.tribunal, p.sistema, p.grau FROM processos p
+        rows = db.q("""SELECT p.id, p.numero, p.tribunal, p.sistema, p.grau,
+                         CASE WHEN i.processo_id IS NULL THEN 1 ELSE 0 END AS precisa_inicial
+                       FROM processos p LEFT JOIN iniciais i ON i.processo_id = p.id
                        WHERE p.captura_solicitada_em IS NOT NULL
                          AND (p.captura_concluida_em IS NULL OR p.captura_concluida_em < p.captura_solicitada_em)
                        ORDER BY p.captura_solicitada_em""")
@@ -486,6 +491,125 @@ def robo_complemento():
     for i in range(0, len(stmts), 100):
         db.batch(stmts[i:i + 100])
     return jsonify({"ok": True, "atualizados": list(sets), "movimentos": len(d.get("movimentos") or [])})
+
+
+# ---------------------------------------------------------------- pedidos e risco
+RISCOS = ("provavel", "possivel", "remoto")
+
+
+def _gravar_pedidos_extraidos(pid, texto, fonte):
+    r = ped.extrair(texto)
+    db.q("INSERT OR REPLACE INTO iniciais (processo_id, texto, trecho_pedidos, fonte, valor_causa, baixado_em) "
+         "VALUES (?, ?, ?, ?, ?, ?)", pid, texto[:400000], r["trecho"], fonte, r["valor_causa"], agora())
+    # troca só os pedidos extraídos que ninguém editou; os manuais e os ajustados ficam
+    stmts = [("DELETE FROM pedidos WHERE processo_id = ? AND origem = 'inicial' AND editado = 0", [pid])]
+    ajustados = {x["ordem"] for x in db.q("SELECT ordem FROM pedidos WHERE processo_id = ? AND origem = 'inicial' "
+                                           "AND editado = 1", pid)}
+    for p in r["pedidos"]:
+        if p["ordem"] in ajustados:
+            continue
+        stmts.append(("INSERT INTO pedidos (processo_id, ordem, descricao, valor, origem, criado_em, atualizado_em) "
+                      "VALUES (?, ?, ?, ?, 'inicial', ?, ?)", [pid, p["ordem"], p["descricao"], p["valor"], agora(), agora()]))
+    for i in range(0, len(stmts), 50):
+        db.batch(stmts[i:i + 50])
+    if r["valor_causa"]:
+        db.q("UPDATE processos SET valor_causa = ?, valor_causa_fonte = 'petição inicial' "
+             "WHERE id = ? AND (valor_causa IS NULL OR valor_causa_fonte LIKE 'DJEN%')", r["valor_causa"], pid)
+    return r
+
+
+@app.route("/api/processos/<int:pid>/pedidos")
+@login_requerido()
+def listar_pedidos(pid):
+    lista = db.q("SELECT * FROM pedidos WHERE processo_id = ? ORDER BY ordem, id", pid)
+    ini = db.one("SELECT fonte, valor_causa, baixado_em, trecho_pedidos FROM iniciais WHERE processo_id = ?", pid)
+    p = db.one("SELECT inicial_solicitada_em FROM processos WHERE id = ?", pid) or {}
+    tot = {"total": 0.0, "provavel": 0.0, "possivel": 0.0, "remoto": 0.0, "sem_risco": 0.0}
+    for x in lista:
+        v = x["valor"] or 0
+        tot["total"] += v
+        tot[x["risco"] if x["risco"] in RISCOS else "sem_risco"] += v
+    tot = {k: round(v, 2) for k, v in tot.items()}
+    return jsonify({"pedidos": lista, "inicial": ini, "totais": tot,
+                    "aguardando_inicial": bool(p.get("inicial_solicitada_em")) and not ini})
+
+
+@app.route("/api/processos/<int:pid>/pedidos", methods=["POST"])
+@login_requerido()
+def criar_pedido(pid):
+    d = request.json or {}
+    if not (d.get("descricao") or "").strip():
+        return erro("Descreva o pedido.")
+    ordem = (db.one("SELECT MAX(ordem) AS m FROM pedidos WHERE processo_id = ?", pid) or {}).get("m") or 0
+    db.q("INSERT INTO pedidos (processo_id, ordem, descricao, valor, risco, observacao, origem, editado, criado_em, "
+         "atualizado_em) VALUES (?, ?, ?, ?, ?, ?, 'manual', 1, ?, ?)", pid, ordem + 1, d["descricao"].strip(),
+         _num(d.get("valor")), d.get("risco") if d.get("risco") in RISCOS else None, d.get("observacao"), agora(), agora())
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pedidos/<int:zid>", methods=["PATCH"])
+@login_requerido()
+def editar_pedido(zid):
+    d = request.json or {}
+    sets, args = [], []
+    for c in ("descricao", "valor", "risco", "observacao"):
+        if c in d:
+            v = d[c]
+            if c == "valor":
+                v = _num(v)
+            if c == "risco":
+                v = v if v in RISCOS else None
+            sets.append(f"{c} = ?")
+            args.append(v)
+    if not sets:
+        return erro("Nada para alterar.")
+    db.q(f"UPDATE pedidos SET {', '.join(sets)}, editado = 1, atualizado_em = ? WHERE id = ?", *args, agora(), zid)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pedidos/<int:zid>", methods=["DELETE"])
+@login_requerido()
+def apagar_pedido(zid):
+    db.q("DELETE FROM pedidos WHERE id = ?", zid)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/processos/<int:pid>/pedidos/buscar", methods=["POST"])
+@login_requerido()
+def buscar_inicial(pid):
+    """Pede ao robô a petição inicial (entra na fila de captura)."""
+    db.q("UPDATE processos SET inicial_solicitada_em = ?, captura_solicitada_em = ? WHERE id = ?",
+         agora_us(), agora_us(), pid)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/processos/<int:pid>/pedidos/reextrair", methods=["POST"])
+@login_requerido()
+def reextrair(pid):
+    ini = db.one("SELECT texto, fonte FROM iniciais WHERE processo_id = ?", pid)
+    if not ini:
+        return erro("A inicial ainda não foi baixada.")
+    r = _gravar_pedidos_extraidos(pid, ini["texto"], ini["fonte"])
+    return jsonify({"ok": True, "pedidos": len(r["pedidos"])})
+
+
+@app.route("/api/robo/inicial", methods=["POST"])
+@login_requerido(permite_robo=True)
+def robo_inicial():
+    d = request.json or {}
+    try:
+        n = datajud.limpar_numero(d.get("numero"))
+    except ValueError as e:
+        return erro(str(e))
+    p = db.one("SELECT id FROM processos WHERE numero = ?", n)
+    if not p:
+        return erro("Processo não cadastrado.", 404)
+    texto = d.get("texto") or ""
+    if len(texto.strip()) < 200:
+        return erro("Texto da inicial vazio ou curto demais.")
+    r = _gravar_pedidos_extraidos(p["id"], texto, d.get("fonte") or "robô")
+    db.q("UPDATE processos SET inicial_solicitada_em = NULL WHERE id = ?", p["id"])
+    return jsonify({"ok": True, "pedidos": len(r["pedidos"]), "valor_causa": r["valor_causa"]})
 
 
 # ---------------------------------------------------------------- prazos

@@ -130,6 +130,75 @@ def ficha_eproc(page, numero):
     return dados
 
 
+# ------------------------------------------------------------------ petição inicial
+def _texto_pdf_bytes(dados, max_paginas=80):
+    import tempfile, os
+    from pathlib import Path
+    fd, caminho = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    Path(caminho).write_bytes(dados)
+    try:
+        try:
+            import pypdfium2 as pdfium
+            doc = pdfium.PdfDocument(caminho)
+            partes = []
+            for i in range(min(len(doc), max_paginas)):
+                pg = doc[i]; tp = pg.get_textpage()
+                partes.append(tp.get_text_range()); tp.close(); pg.close()
+            doc.close()
+            return "\n".join(partes)
+        except Exception:
+            from pypdf import PdfReader
+            return "\n".join((pg.extract_text() or "") for pg in PdfReader(caminho).pages[:max_paginas])
+    finally:
+        try:
+            os.remove(caminho)
+        except Exception:
+            pass
+
+
+def _html_texto(h):
+    h = re.sub(r"(?is)<(script|style|head)[^>]*>.*?</\1>", " ", h)
+    h = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", h)
+    import html as _h
+    return re.sub(r"\n\s*\n+", "\n", _h.unescape(re.sub(r"<[^>]+>", " ", h)))
+
+
+def inicial_eproc(page):
+    """Na capa do eproc, abre o documento INIC do evento 1 (petição inicial)."""
+    links = page.evaluate("""() => [...document.querySelectorAll('a')]
+        .map(a => ({t: (a.innerText || '').trim(), h: a.href}))
+        .filter(x => x.h && (/^INIC\\d*$/i.test(x.t) || /peti[çc][ãa]o inicial/i.test(x.t)))""")
+    if not links:
+        raise RuntimeError("documento INIC (petição inicial) não encontrado na capa")
+    url = links[-1]["h"]  # eventos vêm do mais novo para o mais antigo: o último INIC é o do evento 1
+    for _ in range(3):  # o eproc às vezes devolve uma página que embute o PDF
+        r = page.context.request.get(url, timeout=120000)
+        tipo = r.headers.get("content-type", "")
+        corpo = r.body()
+        if corpo[:4] == b"%PDF" or "pdf" in tipo:
+            return _texto_pdf_bytes(corpo)
+        html = corpo.decode("utf-8", "ignore") if "utf" in tipo.lower() else corpo.decode("latin-1", "ignore")
+        m = re.search(r"""<(?:iframe|embed|object)[^>]+(?:src|data)=["']([^"']+)["']""", html, re.I)
+        if m:
+            from urllib.parse import urljoin
+            url = urljoin(url, m.group(1).replace("&amp;", "&"))
+            continue
+        return _html_texto(html)
+    raise RuntimeError("não consegui abrir o arquivo da inicial")
+
+
+def inicial_pje(page, numero):
+    from pje_api import _get
+    base = "https://pje.trt4.jus.br"
+    achados = _get(page, f"{base}/pje-comum-api/api/pessoas/fisicas/advogados/numeroprocessos?numeroProcesso={fmt_cnj(numero)}")
+    pid = achados[0]["idProcesso"]
+    pdf = _get(page, f"{base}/pje-comum-api/api/processos/id/{pid}/documentos/agrupados?processoCompleto=true", True)
+    if not pdf.startswith(b"%PDF"):
+        raise RuntimeError("o PJe não devolveu o PDF do processo")
+    return _texto_pdf_bytes(pdf, max_paginas=60)  # a inicial está no começo dos autos
+
+
 # ------------------------------------------------------------------ PJe TRT4
 def abrir_pje(pw):
     from pje_login_auto import ARGS_PJE
@@ -200,7 +269,19 @@ def processar(pend, tok):
     eproc2 = [p["numero"] for p in pend if p["numero"][13:16] == "821" and p["numero"].endswith("7000")]
     pje = [p["numero"] for p in pend if p["numero"][13:16] == "504"]
     outros = [p["numero"] for p in pend if p["numero"] not in eproc1 + eproc2 + pje]
+    precisa = {p["numero"] for p in pend if p.get("precisa_inicial")}
     ok, falhas = 0, []
+
+    def mandar_inicial(n, func):
+        if n not in precisa:
+            return
+        try:
+            texto = func()
+            r = requests.post(f"{SERVIDOR}/api/robo/inicial", headers=_hdr(tok), timeout=180,
+                              json={"numero": n, "texto": texto[:400000], "fonte": "eproc TJRS" if n[13] == "8" else "PJe TRT4"})
+            log(f"  {fmt_cnj(n)}: inicial -> {r.status_code} {r.text[:120]}")
+        except Exception as e:
+            log(f"  {fmt_cnj(n)}: inicial não baixada ({str(e)[:120]})")
 
     def enviar(n, dados):
         nonlocal ok
@@ -231,6 +312,7 @@ def processar(pend, tok):
             for n in lista:
                 try:
                     enviar(n, ficha_eproc(page, n))
+                    mandar_inicial(n, lambda: inicial_eproc(page))
                 except Exception as e:
                     falhou(n, str(e)[:120])
             ctx.close()
@@ -243,6 +325,7 @@ def processar(pend, tok):
                 for n in pje:
                     try:
                         enviar(n, ficha_pje(page, n))
+                        mandar_inicial(n, lambda: inicial_pje(page, n))
                     except Exception as e:
                         falhou(n, str(e)[:120])
                 ctx.close()

@@ -41,8 +41,32 @@ def _cabecalho(h):
     return pares
 
 
+PAPEIS_TXT = ("RECLAMANTE", "RECLAMADO", "RECLAMADA", "AUTOR", "AUTORA", "RÉU", "REU", "RÉ", "REQUERENTE", "REQUERIDO",
+              "REQUERIDA", "EXEQUENTE", "EXECUTADO", "EXECUTADA", "RECORRENTE", "RECORRIDO", "RECORRIDA",
+              "AGRAVANTE", "AGRAVADO", "AGRAVADA", "EMBARGANTE", "EMBARGADO", "IMPETRANTE", "IMPETRADO",
+              "APELANTE", "APELADO", "APELADA", "TERCEIRO INTERESSADO", "PERITO", "CUSTOS LEGIS")
+RX_PAPEL_TXT = re.compile(r"\b(" + "|".join(sorted(PAPEIS_TXT, key=len, reverse=True)) + r")\s*:\s*")
+
+
+def _cabecalho_texto(h):
+    """Cabeçalho em texto corrido (PJe/Justiça do Trabalho): 'RECLAMANTE: X RECLAMADO: Y E OUTROS (1) INTIMAÇÃO'."""
+    t = texto_limpo(h)[:1500]
+    ms = list(RX_PAPEL_TXT.finditer(t))
+    pares = []
+    for i, m in enumerate(ms):
+        fim = ms[i + 1].start() if i + 1 < len(ms) else len(t)
+        nome = t[m.end():fim]
+        nome = re.split(r"\s+(?:INTIMA[ÇC][ÃA]O|NOTIFICA[ÇC][ÃA]O|CITA[ÇC][ÃA]O|EDITAL|Fica\s|Vistos|DESPACHO|DECIS[ÃA]O|SENTEN[ÇC]A|ATA\s|PODER\s+JUDICI)", nome)[0]
+        nome = re.sub(r"\s+E\s+OUTROS\s*\(\d+\)\s*$", "", nome.strip(), flags=re.I).strip(" .;-")
+        if 2 < len(nome) < 150:
+            pares.append((m.group(1).upper(), nome))
+    return pares
+
+
 def _polo(papel):
     p = papel.replace("(A)", "").replace("(S)", "").strip()
+    if p in ("RÉ", "RÉU", "REU"):
+        return "passivo"
     if any(p.startswith(x) for x in ATIVO):
         return "ativo"
     if any(p.startswith(x) for x in PASSIVO):
@@ -89,7 +113,7 @@ def montar(itens):
     itens = sorted(itens, key=lambda i: i.get("data_disponibilizacao") or "", reverse=True)
     ativo, passivo, advs, outros = {}, {}, {}, {}
     for it in itens:
-        for papel, nome in _cabecalho(it.get("texto")):
+        for papel, nome in (_cabecalho(it.get("texto")) or _cabecalho_texto(it.get("texto"))):
             if papel.startswith("ADVOGAD") or papel.startswith("PROCURADOR"):
                 advs.setdefault(_chave_adv(nome), nome)
             elif papel.startswith(("RELATOR", "JUIZ", "MAGISTRAD")):
@@ -102,10 +126,12 @@ def montar(itens):
             nome = (d.get("nome") or "").strip()
             if not nome or nome in ativo or nome in passivo:
                 continue
+            rot_a = next(iter(ativo.values()), "Polo ativo")
+            rot_p = next(iter(passivo.values()), "Polo passivo")
             if d.get("polo") == "A":
-                ativo[nome] = "Polo ativo"
+                ativo[nome] = rot_a
             elif d.get("polo") == "P":
-                passivo[nome] = "Polo passivo"
+                passivo[nome] = rot_p
         for a in it.get("destinatarioadvogados") or []:
             adv = a.get("advogado") or {}
             if adv.get("nome"):
@@ -137,6 +163,17 @@ def montar(itens):
                     nosso_cliente = ds[0].get("nome")
                     break
 
+    atua = any(MEU_OAB == re.sub(r"\D", "", str((a.get("advogado") or {}).get("numero_oab", ""))).lstrip("0")
+               for it in itens for a in (it.get("destinatarioadvogados") or []))
+    trabalhista = any((it.get("siglaTribunal") or "").startswith("TRT") or (it.get("siglaTribunal") == "TST")
+                      for it in itens)
+    if not nosso_polo and atua and trabalhista and passivo:
+        nosso_polo = "passivo"
+        nosso_cliente = next(iter(passivo)) if len(passivo) == 1 else None
+        polo_presumido = True
+    else:
+        polo_presumido = False
+
     rec = itens[0]
     publicacoes = [{
         "id": str(i.get("id")),
@@ -162,6 +199,7 @@ def montar(itens):
         "valor_causa": valor,
         "valor_causa_fonte": f"DJEN, publicação de {valor_data}" if valor else None,
         "nosso_polo": nosso_polo,
+        "polo_presumido": polo_presumido,
         "nosso_cliente": nosso_cliente,
         "publicacoes": publicacoes,
     }

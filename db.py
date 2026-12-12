@@ -121,6 +121,7 @@ SCHEMA = [
         captura_solicitada_em TEXT,
         captura_concluida_em TEXT,
         captura_erro TEXT,
+        inicial_solicitada_em TEXT,
         valor_causa REAL,
         valor_causa_fonte TEXT,               -- de onde veio (DJEN, eproc, PJe, manual)
         situacao TEXT DEFAULT 'ativo',        -- ativo | arquivado | encerrado
@@ -149,6 +150,25 @@ SCHEMA = [
         texto TEXT,
         link TEXT,
         destinatarios TEXT)""",
+    """CREATE TABLE IF NOT EXISTS iniciais (
+        processo_id INTEGER PRIMARY KEY,
+        texto TEXT,
+        trecho_pedidos TEXT,
+        fonte TEXT,
+        valor_causa REAL,
+        baixado_em TEXT)""",
+    """CREATE TABLE IF NOT EXISTS pedidos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        processo_id INTEGER NOT NULL,
+        ordem INTEGER,
+        descricao TEXT NOT NULL,
+        valor REAL,
+        risco TEXT,                           -- provavel | possivel | remoto
+        observacao TEXT,
+        origem TEXT DEFAULT 'manual',         -- inicial (extraído) | manual
+        editado INTEGER DEFAULT 0,
+        criado_em TEXT,
+        atualizado_em TEXT)""",
     """CREATE TABLE IF NOT EXISTS robo_tokens (
         token_hash TEXT PRIMARY KEY,
         codigo TEXT NOT NULL,
@@ -177,7 +197,7 @@ SCHEMA = [
 # colunas acrescentadas depois da criação (bancos antigos recebem via ALTER TABLE)
 MIGRACOES = [("processos", c) for c in
              ("polo_ativo", "polo_passivo", "outros_participantes", "advogados", "djen_atualizado_em",
-              "valor_causa_fonte", "captura_solicitada_em", "captura_concluida_em", "captura_erro")]
+              "valor_causa_fonte", "captura_solicitada_em", "captura_concluida_em", "captura_erro", "inicial_solicitada_em")]
 
 
 def init_db():

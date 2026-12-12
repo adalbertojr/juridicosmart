@@ -39,6 +39,9 @@ label{display:block;font-size:12px;color:var(--cinza);margin:10px 0 4px}
 #login h2{margin:0 0 4px;color:var(--azul)}
 .toast{position:fixed;bottom:18px;right:18px;background:var(--azul);color:#fff;padding:10px 14px;border-radius:6px;display:none;z-index:20}
 .int{background:#fff;border:1px solid var(--borda);border-radius:8px;padding:12px 14px;margin-bottom:10px}
+.risco-provavel{background:#fdecea;color:#a93226}.risco-possivel{background:#fff4e0;color:#9a5b00}.risco-remoto{background:#e8f5ee;color:#1e7a4a}
+.ped td{vertical-align:middle}.ped input,.ped select,.ped textarea{padding:5px 7px}.ped textarea{resize:vertical;min-height:34px}
+.tot{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:8px}.tot div{background:var(--claro);border-radius:6px;padding:8px 10px;font-size:12px}.tot b{display:block;font-size:14px;margin-top:2px}
 .int pre{white-space:pre-wrap;font-family:inherit;margin:8px 0;max-height:180px;overflow:auto;font-size:13px}
 </style>
 </head>
@@ -302,6 +305,7 @@ async function verProcesso(id,aviso){
    </div>
    <label>Observações</label><textarea id="e-obs" rows="2">${esc(p.observacoes||'')}</textarea>
    <div class="acoes"><button class="btn perigo peq" onclick="apagarProcesso(${p.id})">Excluir processo</button><span style="flex:1"></span><button class="btn" onclick="salvarFicha(${p.id})">Salvar alterações</button></div>
+   <div id="ped-box" style="margin-top:18px"></div>
    <div class="bar" style="margin-top:18px"><h2>Prazos</h2><button class="btn peq" onclick="novoPrazo(${p.id})">+ Novo prazo</button></div>
    ${p.prazos.length?tabPrazos(p.prazos,false):'<div class="mut">Nenhum prazo.</div>'}
    <div class="bar" style="margin-top:18px"><h2>Publicações no Diário (${p.publicacoes.length})</h2></div>
@@ -309,6 +313,7 @@ async function verProcesso(id,aviso){
    <div class="bar" style="margin-top:18px"><h2>Movimentações (${p.movimentos.length})</h2></div>
    ${p.movimentos.length?`<table><tr><th>Data</th><th>Grau</th><th>Movimentação</th></tr>${p.movimentos.map(m=>`<tr><td>${br(m.data_hora)}</td><td>${esc(m.grau||'')}</td><td>${esc(m.nome)}${m.complemento?`<div class="mut">${esc(m.complemento)}</div>`:''}</td></tr>`).join('')}</table>`:'<div class="mut">Sem movimentações do DataJud.</div>'}`;
   abrir('m-ficha');
+  carregarPedidos(p.id);
 }
 async function salvarFicha(id){
   const v=$('e-valor').value.trim();
@@ -318,6 +323,38 @@ async function salvarFicha(id){
 }
 async function atualizarDJ(id){toast('Atualizando a ficha…');try{const r=await api(`/api/processos/${id}/atualizar`,{method:'POST'});const p=processos.find(x=>x.id===id);const a2=p?await completarDjen(id,p.numero):null;const aviso=[r.aviso,a2].filter(Boolean).join(' ');await carregarProcessos();verProcesso(id,aviso);toast(aviso||'Ficha atualizada.')}catch(e){if(e.message!=='login')toast(e.message)}}
 async function apagarProcesso(id){if(!confirm('Excluir o processo, os prazos e as movimentações dele do JurídicoSmart?'))return;await api('/api/processos/'+id,{method:'DELETE'});fechar('m-ficha');carregarProcessos();carregarPrazos()}
+
+/* ---------- pedidos e risco ---------- */
+const RISCO_TXT={provavel:'Provável',possivel:'Possível',remoto:'Remoto'};
+async function carregarPedidos(pid){
+  const box=$('ped-box');if(!box)return;
+  const r=await api(`/api/processos/${pid}/pedidos`);const t=r.totais;
+  const ini=r.inicial;
+  box.innerHTML=`<div class="bar"><h2>Pedidos e risco (${r.pedidos.length})</h2>
+     ${ini?`<button class="btn sec peq" onclick="reextrair(${pid})">Reextrair da inicial</button>`:''}
+     <button class="btn sec peq" onclick="buscarInicial(${pid})">${ini?'Baixar a inicial de novo':'Baixar a inicial e extrair pedidos'}</button>
+     <button class="btn peq" onclick="novoPedido(${pid})">+ Pedido</button></div>
+   ${r.aguardando_inicial?'<div class="aviso">⏳ Aguardando o robô baixar a petição inicial no sistema do tribunal.</div>':''}
+   ${ini?`<div class="mut" style="margin-bottom:6px">Extraídos da petição inicial (${esc(ini.fonte||'')}, baixada em ${br(ini.baixado_em)}). Confira com a inicial: a leitura é automática.
+      ${ini.trecho_pedidos?`<details><summary style="cursor:pointer">Ver o trecho dos pedidos</summary><pre style="white-space:pre-wrap;font-family:inherit;font-size:12.5px;max-height:260px;overflow:auto;background:#fff;border:1px solid var(--borda);padding:8px;border-radius:6px">${esc(ini.trecho_pedidos)}</pre></details>`:''}</div>`:''}
+   ${r.pedidos.length?`<table class="ped"><tr><th style="width:34px">#</th><th>Pedido</th><th style="width:140px">Valor (R$)</th><th style="width:130px">Risco</th><th style="width:30px"></th></tr>`+
+     r.pedidos.map((x,i)=>`<tr><td class="mut">${i+1}</td>
+       <td><textarea rows="2" onchange="salvarPedido(${x.id},{descricao:this.value},${pid})">${esc(x.descricao)}</textarea>${x.origem==='inicial'&&!x.editado?'<div class="mut">extraído da inicial</div>':''}</td>
+       <td><input value="${x.valor!=null?Number(x.valor).toLocaleString('pt-BR',{minimumFractionDigits:2}):''}" onchange="salvarPedido(${x.id},{valor:numBR(this.value)},${pid})"></td>
+       <td><select class="${x.risco?'risco-'+x.risco:''}" onchange="salvarPedido(${x.id},{risco:this.value||null},${pid})">
+         <option value="">— avaliar —</option>${Object.entries(RISCO_TXT).map(([k,v])=>`<option value="${k}"${x.risco===k?' selected':''}>${v}</option>`).join('')}</select></td>
+       <td><button class="btn perigo peq" title="Excluir pedido" onclick="apagarPedido(${x.id},${pid})">✕</button></td></tr>`).join('')+'</table>'
+     :`<div class="mut">${ini?'Nenhum pedido encontrado na inicial. Inclua à mão com "+ Pedido".':'Nenhum pedido ainda.'}</div>`}
+   ${r.pedidos.length?`<div class="tot"><div>Total pedido<b>${brl(t.total)}</b></div><div class="risco-provavel">Provável (provisionar)<b>${brl(t.provavel)}</b></div>
+     <div class="risco-possivel">Possível<b>${brl(t.possivel)}</b></div><div class="risco-remoto">Remoto<b>${brl(t.remoto)}</b></div><div>Sem avaliação<b>${brl(t.sem_risco)}</b></div></div>`:''}`;
+}
+const numBR=v=>{v=String(v||'').trim();if(!v)return null;return Number(v.replace(/\./g,'').replace(',','.'))};
+async function salvarPedido(id,campos,pid){try{await api('/api/pedidos/'+id,{method:'PATCH',body:campos});carregarPedidos(pid)}catch(e){if(e.message!=='login')toast(e.message)}}
+async function apagarPedido(id,pid){if(!confirm('Excluir este pedido?'))return;await api('/api/pedidos/'+id,{method:'DELETE'});carregarPedidos(pid)}
+async function novoPedido(pid){await api(`/api/processos/${pid}/pedidos`,{method:'POST',body:{descricao:'Novo pedido'}});carregarPedidos(pid)}
+async function buscarInicial(pid){await api(`/api/processos/${pid}/pedidos/buscar`,{method:'POST'});toast('Pedido enviado ao robô: ele vai baixar a inicial.');carregarPedidos(pid);
+  const t=setInterval(async()=>{const r=await api(`/api/processos/${pid}/pedidos`);if(!r.aguardando_inicial){clearInterval(t);if(fichaAtual===pid)carregarPedidos(pid)}},20000)}
+async function reextrair(pid){try{const r=await api(`/api/processos/${pid}/pedidos/reextrair`,{method:'POST'});toast(r.pedidos+' pedido(s) extraídos.');carregarPedidos(pid)}catch(e){if(e.message!=='login')toast(e.message)}}
 
 /* ---------- prazos ---------- */
 async function carregarPrazos(){
